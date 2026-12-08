@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "segmentation-audit"
+version = "0.1.0"
+description = "A guided network segmentation assessment toolkit"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["rich>=13.0.0"]
+
+[project.scripts]
+segmentation-audit = "segmentation_audit.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["segmentation_audit*"]

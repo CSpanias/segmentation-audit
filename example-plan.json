@@ -1,0 +1,31 @@
+{
+  "engagement": "Example assessment - replace before use",
+  "cases": [
+    {
+      "id": "site1-data-to-pos",
+      "source": "Site 1 Data VLAN",
+      "source_network": "192.0.2.0/24",
+      "destination": "Site 1 POS VLAN",
+      "targets": "198.51.100.0/24",
+      "exclude": [],
+      "expected": "isolated",
+      "icmp": true,
+      "tcp_ports": [22, 80, 443, 445, 3389],
+      "max_rate": 20,
+      "notes": "Example only: replace all networks and review the test profile with the client."
+    },
+    {
+      "id": "site1-voice-to-pos",
+      "source": "Site 1 Voice VLAN",
+      "source_network": "203.0.113.0/24",
+      "destination": "Site 1 POS VLAN",
+      "targets": "198.51.100.0/24",
+      "exclude": [],
+      "expected": "isolated",
+      "icmp": true,
+      "tcp_ports": [22, 80, 443, 445, 3389],
+      "max_rate": 20,
+      "notes": "Example only: replace all networks and review the test profile with the client."
+    }
+  ]
+}
