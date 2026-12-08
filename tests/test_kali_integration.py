@@ -3,6 +3,7 @@ import json
 import shutil
 import socket
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -42,3 +43,46 @@ class KaliIntegrationTests(unittest.TestCase):
             self.assertEqual(row["outcome"], "Connectivity observed")
             self.assertIn(str(port), [item.get("port") for item in row["observations"]])
             self.assertEqual([check["kind"] for check in row["run"]["checks"]], ["icmp", "tcp"])
+
+    @unittest.skipUnless(
+        os.environ.get("SEGMENTATION_AUDIT_UDP_INTEGRATION") == "1",
+        "Set SEGMENTATION_AUDIT_UDP_INTEGRATION=1 with UDP scan privileges.",
+    )
+    def test_udp_scan_of_own_local_listener(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as output, socket.socket(
+            socket.AF_INET, socket.SOCK_DGRAM
+        ) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.settimeout(0.2)
+            port = listener.getsockname()[1]
+            stop = threading.Event()
+
+            def respond():
+                while not stop.is_set():
+                    try:
+                        _, address = listener.recvfrom(1024)
+                    except socket.timeout:
+                        continue
+                    listener.sendto(b"response", address)
+
+            thread = threading.Thread(target=respond)
+            thread.start()
+            try:
+                case = {
+                    "id": "local-udp", "source": "Loopback", "source_network": "127.0.0.1/32",
+                    "destination": "Local UDP listener", "targets": "127.0.0.1/32",
+                    "exclude": [], "expected": "allowed", "icmp": False, "tcp_ports": [],
+                    "udp_ports": [port], "max_rate": 20,
+                }
+                plan = Path(output) / "plan.json"
+                plan.write_text(json.dumps({"engagement": "Local test", "cases": [case]}),
+                                encoding="utf-8")
+                self.assertEqual(main(["run", str(plan), "--case", "local-udp",
+                                       "--output", output, "--yes"]), 0)
+                self.assertEqual(main(["report", str(plan), "--output", output]), 0)
+                report = json.loads((Path(output) / "report.json").read_text(encoding="utf-8"))
+                self.assertEqual(report["cases"][0]["outcome"], "Connectivity observed")
+                self.assertEqual(report["cases"][0]["observations"][0]["protocol"], "udp")
+            finally:
+                stop.set()
+                thread.join()

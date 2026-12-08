@@ -39,7 +39,7 @@ def collect(plan, output):
                 kind = check.get("kind")
                 check["evidence_files"] = [
                     name for name in (f"{kind}.xml", f"{kind}.stdout.txt", f"{kind}.stderr.txt")
-                    if kind in {"icmp", "tcp"} and (directory / name).is_file()
+                    if kind in {"icmp", "tcp", "udp"} and (directory / name).is_file()
                 ]
         observations = [
             item for check in run["checks"] for item in check.get("observations", [])
@@ -50,9 +50,11 @@ def collect(plan, output):
             outcome = "Incomplete"
         elif any(item["state"] in {"open", "echo-reply"} for item in observations):
             outcome = "Connectivity observed"
-        elif any(item["state"] == "closed" for item in observations):
+        elif any(item["state"] == "closed" and item["protocol"] == "tcp" for item in observations):
             outcome = "TCP response observed"
-        elif observations:
+        elif any(item["state"] == "closed" and item["protocol"] == "udp" for item in observations):
+            outcome = "UDP response observed"
+        elif observations or case.get("udp_ports"):
             outcome = "Inconclusive"
         else:
             outcome = "No connectivity observed"
@@ -76,7 +78,10 @@ def _observation_text(item):
             return f"{item['host']}: ICMP echo reply"
         return f"{item['host']}: Nmap host-up reason {item['reason']}, not an ICMP echo reply"
     if item.get("count"):
-        return f"{item['host']}: {item['count']} TCP ports closed ({item['reason']})"
+        return (
+            f"{item['host']}: {item['count']} {item['protocol'].upper()} ports "
+            f"{item['state']} ({item['reason']})"
+        )
     return f"{item['host']}: {item['port']}/{item['protocol']} {item['state']} ({item['reason']})"
 
 
@@ -87,8 +92,9 @@ def narrative(report):
         "Testing, where completed, sampled communication paths between the source and destination networks "
         "listed below. Results are limited to the specified targets, protocols, ports, vantage "
         "points and testing times. A lack of response does not prove complete isolation; target "
-        "availability and host firewalls may affect results. A closed TCP response may originate "
-        "from an intermediate device. Review all observations against the client's requirements.",
+        "availability and host firewalls may affect results. Closed-port responses may originate "
+        "from an intermediate device. UDP open|filtered results are inconclusive. "
+        "Review all observations against the client's requirements.",
         "",
     ]
     for row in report["cases"]:
@@ -102,6 +108,7 @@ def narrative(report):
                 f"  Source IP: {run['source_ip']}; started: {run['started_at']}; "
                 f"ICMP: {'selected' if case['icmp'] else 'not selected'}; "
                 f"TCP ports: {', '.join(map(str, case['tcp_ports'])) or 'none'}; "
+                f"UDP ports: {', '.join(map(str, case.get('udp_ports', []))) or 'none'}; "
                 f"exclusions: {', '.join(case['exclude']) or 'none'}."
             )
             for observation in row["observations"]:
@@ -116,7 +123,8 @@ def render_html(report):
     cards = "".join(
         f'<div class="card"><span>{escape(label)}</span><strong>{counts[label]}</strong></div>'
         for label in (
-            "Connectivity observed", "TCP response observed", "No connectivity observed",
+            "Connectivity observed", "TCP response observed", "UDP response observed",
+            "No connectivity observed",
             "Inconclusive", "Incomplete", "Not tested",
         )
     )
@@ -154,6 +162,7 @@ def render_html(report):
             f"<details><summary>{escape(case['id'])}: {escape(row['outcome'])}</summary>"
             f"<p>ICMP: {'selected' if case['icmp'] else 'not selected'}; "
             f"TCP ports: {escape(', '.join(map(str, case['tcp_ports'])) or 'none')}; "
+            f"UDP ports: {escape(', '.join(map(str, case.get('udp_ports', []))) or 'none')}; "
             f"exclusions: {escape(', '.join(case['exclude']) or 'none')}; "
             f"maximum rate: {case['max_rate']} packets/s.</p>"
             f"<p>Notes: {escape(case.get('notes', '') or 'none')}</p>{info}"

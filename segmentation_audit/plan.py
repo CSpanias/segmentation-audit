@@ -44,20 +44,28 @@ def load_plan(path):
     return data
 
 
-def validate_case(case):
-    if not isinstance(case, dict):
-        raise AuditError("Each case must be an object.")
-    ident = case.get("id")
+def validate_case_id(ident):
     if not isinstance(ident, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", ident):
         raise AuditError("Case IDs must contain only letters, digits, hyphens and underscores.")
-    for field in ("source", "destination"):
-        if not isinstance(case.get(field), str) or not case[field].strip():
-            raise AuditError(f"{ident}: {field} must be a non-empty string.")
-    _network(case.get("source_network"), f"{ident} source_network")
-    targets = _network(case.get("targets"), f"{ident} targets")
+
+
+def validate_label(value, field, ident):
+    if not isinstance(value, str) or not value.strip():
+        raise AuditError(f"{ident}: {field} must be a non-empty string.")
+
+
+def validate_source(value, ident):
+    _network(value, f"{ident} source_network")
+
+
+def validate_targets(value, ident):
+    targets = _network(value, f"{ident} targets")
     if targets.num_addresses > 4096:
         raise AuditError(f"{ident}: targets exceed the PoC limit of 4096 addresses; split the range.")
-    excludes = case.get("exclude")
+
+
+def validate_exclusions(excludes, target_value, ident):
+    targets = _network(target_value, f"{ident} targets")
     if not isinstance(excludes, list):
         raise AuditError(f"{ident}: exclude must be a list of IPv4 addresses or CIDRs.")
     networks = [_network(value, f"{ident} exclusion") for value in excludes]
@@ -65,22 +73,51 @@ def validate_case(case):
         raise AuditError(f"{ident}: exclusions must be within the target range.")
     if not any(not any(ip in excluded for excluded in networks) for ip in targets):
         raise AuditError(f"{ident}: exclusions cover every target.")
-    if not isinstance(case.get("expected"), str) or case["expected"] not in {
+
+
+def validate_expected(value, ident):
+    if not isinstance(value, str) or value not in {
         "isolated", "allowed", "unknown",
     }:
         raise AuditError(f"{ident}: expected must be isolated, allowed or unknown.")
-    if not isinstance(case.get("icmp"), bool):
+
+
+def validate_icmp(value, ident):
+    if not isinstance(value, bool):
         raise AuditError(f"{ident}: icmp must be true or false.")
-    ports = case.get("tcp_ports")
+
+
+def validate_ports(ports, ident, protocol):
     if (not isinstance(ports, list) or any(
         type(port) is not int or not 1 <= port <= 65535 for port in ports
     ) or len(ports) != len(set(ports))):
-        raise AuditError(f"{ident}: tcp_ports must contain unique port numbers from 1 to 65535.")
-    if not case["icmp"] and not ports:
-        raise AuditError(f"{ident}: select ICMP, TCP ports, or both.")
-    rate = case.get("max_rate")
+        raise AuditError(
+            f"{ident}: {protocol}_ports must contain unique port numbers from 1 to 65535."
+        )
+
+
+def validate_rate(rate, ident):
     if type(rate) is not int or not 1 <= rate <= 10000:
         raise AuditError(f"{ident}: max_rate must be an integer from 1 to 10000.")
+
+
+def validate_case(case):
+    if not isinstance(case, dict):
+        raise AuditError("Each case must be an object.")
+    ident = case.get("id")
+    validate_case_id(ident)
+    for field in ("source", "destination"):
+        validate_label(case.get(field), field, ident)
+    validate_source(case.get("source_network"), ident)
+    validate_targets(case.get("targets"), ident)
+    validate_exclusions(case.get("exclude"), case["targets"], ident)
+    validate_expected(case.get("expected"), ident)
+    validate_icmp(case.get("icmp"), ident)
+    validate_ports(case.get("tcp_ports"), ident, "tcp")
+    validate_ports(case.get("udp_ports", []), ident, "udp")
+    if not case["icmp"] and not case["tcp_ports"] and not case.get("udp_ports", []):
+        raise AuditError(f"{ident}: select ICMP, TCP ports, UDP ports, or a combination.")
+    validate_rate(case.get("max_rate"), ident)
     if not isinstance(case.get("notes", ""), str):
         raise AuditError(f"{ident}: notes must be a string.")
 

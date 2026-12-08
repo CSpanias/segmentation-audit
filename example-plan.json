@@ -10,7 +10,8 @@
       "exclude": [],
       "expected": "isolated",
       "icmp": true,
-      "tcp_ports": [22, 80, 443, 445, 3389],
+      "tcp_ports": [22, 80, 443, 445, 1433, 3389, 8080, 8443],
+      "udp_ports": [],
       "max_rate": 20,
       "notes": "Example only: replace all networks and review the test profile with the client."
     },
@@ -23,7 +24,8 @@
       "exclude": [],
       "expected": "isolated",
       "icmp": true,
-      "tcp_ports": [22, 80, 443, 445, 3389],
+      "tcp_ports": [22, 80, 443, 445, 1433, 3389, 8080, 8443],
+      "udp_ports": [],
       "max_rate": 20,
       "notes": "Example only: replace all networks and review the test profile with the client."
     }

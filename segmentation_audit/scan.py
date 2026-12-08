@@ -77,6 +77,9 @@ def commands(case, source, interface):
     if case["tcp_ports"]:
         ports = ",".join(str(port) for port in case["tcp_ports"])
         result.append(("tcp", common + ["-Pn", "-sT", "--disable-arp-ping", "-p", ports] + excludes))
+    if case.get("udp_ports"):
+        ports = ",".join(str(port) for port in case["udp_ports"])
+        result.append(("udp", common + ["-Pn", "-sU", "--disable-arp-ping", "-p", ports] + excludes))
     return [(kind, args + ["-oX", f"{kind}.xml", case["targets"]]) for kind, args in result]
 
 
@@ -106,7 +109,10 @@ def parse_nmap(path, kind):
         else:
             for port in host.findall("./ports/port"):
                 state = port.find("state")
-                if state is not None and state.get("state") in {"open", "closed"}:
+                interesting = {"open", "closed"} if kind == "tcp" else {
+                    "open", "closed", "filtered", "open|filtered",
+                }
+                if state is not None and state.get("state") in interesting:
                     observations.append({
                         "host": ip,
                         "protocol": port.get("protocol", ""),
@@ -114,9 +120,14 @@ def parse_nmap(path, kind):
                         "state": state.get("state", ""),
                         "reason": state.get("reason", ""),
                     })
-            for group in host.findall("./ports/extraports[@state='closed']"):
+            for group in host.findall("./ports/extraports"):
+                state = group.get("state")
+                if state not in ({"closed"} if kind == "tcp" else {
+                    "closed", "filtered", "open|filtered",
+                }):
+                    continue
                 observations.append({
-                    "host": ip, "protocol": "tcp", "state": "closed",
+                    "host": ip, "protocol": kind, "state": state,
                     "count": group.get("count", ""),
                     "reason": "aggregated by Nmap; see XML",
                 })

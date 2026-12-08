@@ -1,4 +1,5 @@
 import copy
+import io
 import json
 import os
 import subprocess
@@ -9,6 +10,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from rich.console import Console
 
 from segmentation_audit import cli
 from segmentation_audit.plan import AuditError, fingerprint, load_plan, targets_for, validate_case
@@ -80,6 +83,76 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("-sT", tcp[1])
         self.assertIn("198.51.100.3", tcp[1])
         self.assertEqual(tcp[1][-1], self.case["targets"])
+
+    def test_udp_checks_preserve_inconclusive_results_and_evidence(self):
+        case = {**self.case, "icmp": False, "tcp_ports": [], "udp_ports": [53, 123, 161]}
+        validate_case(case)
+        planned = commands(case, "192.0.2.8", "eth0")
+        self.assertEqual([kind for kind, _ in planned], ["udp"])
+        self.assertIn("-sU", planned[0][1])
+        xml = """<nmaprun><host><status state="up" reason="user-set"/>
+        <address addr="198.51.100.1" addrtype="ipv4"/><ports>
+        <port protocol="udp" portid="53"><state state="open|filtered" reason="no-response"/></port>
+        <extraports state="open|filtered" count="2"/></ports></host>
+        <runstats><finished exit="success"/></runstats></nmaprun>"""
+
+        def fake_nmap(args, cwd, **kwargs):
+            (Path(cwd) / "udp.xml").write_text(xml, encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="evidence", stderr="")
+
+        with patch("segmentation_audit.scan.shutil.which", return_value="nmap"), \
+             patch("segmentation_audit.scan.verify_routes", return_value=("192.0.2.8", "eth0")), \
+             patch("segmentation_audit.scan.subprocess.run", side_effect=fake_nmap):
+            execute(case, self.plan["engagement"], self.root, "192.0.2.8", "eth0", planned)
+        plan = {"engagement": self.plan["engagement"], "cases": [case]}
+        report = write_report(plan, self.root, "network.example")
+        row = report["cases"][0]
+        self.assertEqual(row["outcome"], "Inconclusive")
+        self.assertEqual([item["state"] for item in row["observations"]],
+                         ["open|filtered", "open|filtered"])
+        self.assertEqual(row["observations"][1]["protocol"], "udp")
+        html = (self.root / "report.html").read_text(encoding="utf-8")
+        self.assertIn("udp.xml</a>", html)
+        self.assertIn("UDP ports: 53, 123, 161", html)
+        self.assertIn("UDP open|filtered results are inconclusive",
+                      ET.parse(self.root / "report.xml").findtext(".//information"))
+
+    def test_udp_only_and_legacy_plans_validate(self):
+        validate_case(self.case)
+        validate_case({**self.case, "icmp": False, "tcp_ports": [], "udp_ports": [53]})
+        with self.assertRaises(AuditError):
+            validate_case({**self.case, "icmp": False, "tcp_ports": [], "udp_ports": []})
+        with self.assertRaises(AuditError):
+            validate_case({**self.case, "udp_ports": [53, 53]})
+
+    def test_udp_port_states_are_reported_without_claiming_isolation(self):
+        case = {**self.case, "icmp": False, "tcp_ports": [], "udp_ports": [53]}
+        run_dir = self.root / "runs" / "udp-test"
+        run_dir.mkdir(parents=True)
+        for state, outcome in (
+            ("open", "Connectivity observed"),
+            ("closed", "UDP response observed"),
+            ("filtered", "Inconclusive"),
+            ("open|filtered", "Inconclusive"),
+        ):
+            xml = (
+                '<nmaprun><host><address addr="198.51.100.1" addrtype="ipv4"/><ports>'
+                f'<port protocol="udp" portid="53"><state state="{state}"/></port>'
+                '</ports></host><runstats><finished exit="success"/></runstats></nmaprun>'
+            )
+            path = run_dir / "udp.xml"
+            path.write_text(xml, encoding="utf-8")
+            run = {
+                "engagement": self.plan["engagement"], "case_id": case["id"],
+                "case_fingerprint": fingerprint(case), "started_at": "2026-01-01",
+                "status": "complete",
+                "checks": [{"kind": "udp", "observations": parse_nmap(path, "udp")}],
+            }
+            (run_dir / "run.json").write_text(json.dumps(run), encoding="utf-8")
+            with self.subTest(state=state):
+                self.assertEqual(collect(
+                    {"engagement": self.plan["engagement"], "cases": [case]}, self.root
+                )["cases"][0]["outcome"], outcome)
 
     def test_nmap_status_is_not_a_response_and_closed_aggregation_is_recorded(self):
         xml = self.root / "scan.xml"
@@ -198,9 +271,9 @@ class WorkflowTests(unittest.TestCase):
     def test_interactive_plan_creation_and_no_overwrite(self):
         destination = self.root / "created.json"
         answers = iter([
-            "Engagement", "data-pos", "Data", "192.0.2.0/24", "POS",
-            "198.51.100.0/30", "198.51.100.3", "isolated", "y",
-            "443,445", "20", "Example", "n",
+            "Engagement", "Data", "192.0.2.0/24", "y", "POS",
+            "198.51.100.0/30", "n", "data", "pos", "198.51.100.3",
+            "isolated", "y", "y", "443,445", "n", "20", "Example", "n",
         ])
         with patch("sys.stdin.isatty", return_value=True), \
              patch("builtins.input", side_effect=lambda _: next(answers)):
@@ -212,13 +285,38 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(cli.main(["init", str(destination)]), 1)
         self.assertEqual(load_plan(destination), plan)
 
+    def test_interactive_default_ports_and_icmp_only(self):
+        destination = self.root / "created.json"
+        answers = iter([
+            "Engagement", "Data", "192.0.2.0/24", "y", "POS", "198.51.100.0/30", "n",
+            "Data", "POS", "", "isolated", "y", "y", "", "y", "", "20", "", "y",
+            "Data", "POS", "", "isolated", "y", "n", "n", "20", "", "n",
+        ])
+        output = io.StringIO()
+        styled_console = Console(file=output, force_terminal=True, color_system="standard", width=120)
+        with patch("sys.stdin.isatty", return_value=True), \
+             patch("segmentation_audit.cli.console", styled_console), \
+             patch("builtins.input", side_effect=lambda _: next(answers)):
+            self.assertEqual(cli.main(["init", str(destination)]), 0)
+        cases = load_plan(destination)["cases"]
+        self.assertEqual(cases[0]["tcp_ports"], [22, 80, 443, 445, 1433, 3389, 8080, 8443])
+        self.assertEqual(cases[0]["udp_ports"], [53, 123, 161])
+        self.assertEqual(cases[1]["tcp_ports"], [])
+        self.assertEqual(cases[1]["udp_ports"], [])
+        self.assertEqual([case["id"] for case in cases], ["data-to-pos", "data-to-pos-2"])
+        self.assertIn("\x1b[", output.getvalue())
+        self.assertIn("Default TCP ports:", output.getvalue())
+        self.assertIn("[Networks]", output.getvalue())
+        self.assertIn("[Checks]", output.getvalue())
+        self.assertIn("\n\n", output.getvalue())
+
     def test_init_uses_default_filename(self):
         directory = self.root / "new-engagement"
         directory.mkdir()
         destination = directory / "plan.json"
         answers = iter([
-            "Engagement", "data-pos", "Data", "192.0.2.0/24", "POS",
-            "198.51.100.0/30", "", "isolated", "n", "443", "20", "", "n",
+            "Engagement", "Data", "192.0.2.0/24", "y", "POS", "198.51.100.0/30", "n",
+            "Data", "POS", "", "isolated", "n", "y", "443", "n", "20", "", "n",
         ])
         previous = Path.cwd()
         try:
@@ -228,7 +326,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(cli.main(["init"]), 0)
         finally:
             os.chdir(previous)
-        self.assertEqual(load_plan(destination)["cases"][0]["id"], "data-pos")
+        self.assertEqual(load_plan(destination)["cases"][0]["id"], "data-to-pos")
 
     def test_help_is_coloured_and_retains_options(self):
         env = os.environ.copy()
@@ -253,19 +351,36 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("\x1b[", result.stdout)
         self.assertIn("init", result.stdout)
 
-    def test_interactive_plan_retries_invalid_case(self):
+    def test_commands_use_default_or_explicit_plan_file(self):
+        parser = cli.parser()
+        for command in ("init", "plan", "run", "report"):
+            options = ["--case", "data-to-pos"] if command == "run" else []
+            with self.subTest(command=command):
+                self.assertEqual(parser.parse_args([command, *options]).plan, "plan.json")
+                self.assertEqual(parser.parse_args([command, "other.json", *options]).plan, "other.json")
+                help_text = parser._subparsers._group_actions[0].choices[command].format_help()
+                self.assertIn("PLAN_FILE", help_text)
+                self.assertIn("plan.json", help_text)
+
+    def test_interactive_plan_retries_only_the_invalid_field(self):
         destination = self.root / "retry.json"
         answers = iter([
-            "Engagement",
-            "first", "Data", "192.0.2.0/24", "POS", "198.51.100.0/30",
-            "", "isolated", "n", "bad-port",
-            "second", "Data", "192.0.2.0/24", "POS", "198.51.100.0/30",
-            "", "isolated", "n", "443", "20", "", "n",
+            "Engagement", "Data", "bad-cidr", "192.0.2.0/24", "y",
+            "POS", "198.51.100.0/30", "n",
+            "unknown", "Data", "POS", "203.0.113.1", "",
+            "maybe", "isolated", "?", "n", "y", "bad-port", "443",
+            "y", "53,53", "53", "", "0", "10001", "20", "Example", "n",
         ])
         with patch("sys.stdin.isatty", return_value=True), \
              patch("builtins.input", side_effect=lambda _: next(answers)):
             self.assertEqual(cli.main(["init", str(destination)]), 0)
-        self.assertEqual(load_plan(destination)["cases"][0]["id"], "second")
+        case = load_plan(destination)["cases"][0]
+        self.assertEqual(case["id"], "data-to-pos")
+        self.assertEqual(case["source_network"], "192.0.2.0/24")
+        self.assertEqual(case["tcp_ports"], [443])
+        self.assertEqual(case["udp_ports"], [53])
+        self.assertEqual(case["max_rate"], 20)
+        self.assertEqual(case["notes"], "Example")
 
 
 if __name__ == "__main__":

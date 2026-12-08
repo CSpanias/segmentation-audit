@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["rich>=13.0.0", "rich-argparse>=1.7.1"]
 
+[project.optional-dependencies]
+docs = ["mkdocs-material"]
+
 [project.scripts]
 segmentation-audit = "segmentation_audit.cli:main"
 

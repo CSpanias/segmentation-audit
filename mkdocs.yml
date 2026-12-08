@@ -1,0 +1,43 @@
+site_name: Segmentation Audit
+site_description: Guided network segmentation testing.
+site_url: https://cspanias.github.io/segmentation-audit/
+repo_name: CSpanias/segmentation-audit
+repo_url: https://github.com/CSpanias/segmentation-audit
+strict: true
+
+theme:
+  name: material
+  features:
+    - content.code.copy
+    - navigation.footer
+    - navigation.sections
+    - navigation.tabs
+    - navigation.top
+    - search.highlight
+    - search.suggest
+    - toc.follow
+  palette:
+    - scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - pymdownx.superfences
+  - toc:
+      permalink: true
+
+nav:
+  - Overview: index.md
+  - Segmentation basics: segmentation.md
+  - Installation: installation.md
+  - Workflow: workflow.md
+  - Results and limitations: results.md

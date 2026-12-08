@@ -1,0 +1,77 @@
+# Assessment workflow
+
+Only test explicitly authorised targets, ports and protocols. Agree the
+scan rate, exclusions, timing and suitability of testing production devices
+with the client before starting.
+
+## 1. Create a plan
+
+From a secure engagement directory, run:
+
+```bash
+segmentation-audit init
+```
+
+Enter names and exact IPv4 addresses or CIDRs for the networks involved.
+Then create directed cases by selecting a source, a destination and the
+expected access: `isolated`, `allowed` or `unknown`. The tool generates a
+case ID for each pair. For example, `site1-data` to `pos` becomes
+`site1-data-to-pos`.
+
+For each case, choose ICMP, TCP and/or UDP. TCP suggests ports
+`22,80,443,445,1433,3389,8080,8443`; optional UDP suggests `53,123,161`.
+Press Enter to use a suggested list or enter an approved list of your own.
+Select `none` or decline the protocol to skip it. The tool also asks for
+an approved Nmap maximum rate.
+
+Destination exclusions are addresses **within the target range** that must
+not be scanned. An allowed source exception is a separate case, not an
+exclusion. To test an exception tied to a particular source IP, use that
+exact host with the client's permission and specify its address as a `/32`.
+Each target range is limited to 4096 addresses; split larger ranges into
+separate cases.
+
+The plan is saved as `plan.json`. Supply a different filename after `init`
+if required. Existing plans do not need a UDP field to remain usable.
+
+## 2. Review the matrix
+
+```bash
+segmentation-audit plan
+```
+
+Check the source, destination, expected access and checks for every case.
+Only explicitly defined cases will be tested. The sample
+`example-plan.json` uses documentation addresses and must not be treated as
+an authorised scope.
+
+## 3. Run the cases
+
+Move the Kali VM to the relevant source network, then run a case using the ID
+shown in the matrix:
+
+```bash
+segmentation-audit run --case site1-data-to-pos
+```
+
+The tool checks the route to each non-excluded target and verifies that the
+selected source IP belongs to the planned source network. All targets must
+use the same source IP and interface. It shows the Nmap commands and requires
+`SCAN` before running them. Routes are checked again before each command, but
+can change during a scan.
+
+Move the VM and repeat for the other cases. If a case cannot be tested, leave
+it untested rather than assuming a result.
+
+## 4. Generate the report
+
+```bash
+segmentation-audit report
+```
+
+Open `assessment/report.html` locally. The directory also contains JSON,
+draft Markdown commentary and raw Nmap evidence. Keep these files secure.
+
+The commands use `plan.json` and the `assessment` directory in the current
+directory by default. You can provide a different plan filename and, for
+`run` and `report`, an `--output` directory.

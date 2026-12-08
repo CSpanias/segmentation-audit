@@ -1,0 +1,28 @@
+# Results and limitations
+
+The report compares the expected access with observations from the selected
+source, targets and checks:
+
+- **Connectivity observed:** an ICMP echo reply or an open TCP or UDP port.
+- **TCP or UDP response observed:** a closed port was reported. An
+  intermediate device may have sent the response.
+- **No connectivity observed:** the selected checks completed without an
+  echo reply or an observed open or closed port.
+- **Inconclusive:** the result does not establish connectivity or isolation,
+  for example a UDP `open|filtered` result.
+- **Incomplete or not tested:** the case did not complete or has not been run.
+
+A lack of response is not proof of isolation. The destination may be offline,
+or a host firewall may be blocking the selected checks. Use a known-live
+destination or corroborating client evidence where practical. The tool does
+not determine which device blocked traffic or automatically confirm findings.
+
+UDP scans can be slow and often produce `open|filtered` results. This state
+does not establish that a port is open or that a segment is isolated.
+Nmap can aggregate port states; the report preserves the counts and the raw
+XML rather than inventing individual results.
+
+The report uses the latest run matching each case and engagement name.
+Editing a case or changing the engagement name means previous runs no longer
+match it. Incomplete runs and their available evidence remain in the output
+directory. Regenerating the report replaces the report files, not the runs.
