@@ -9,6 +9,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
+from rich_argparse import RawDescriptionRichHelpFormatter
 
 from segmentation_audit.plan import AuditError, load_plan, validate_case
 from segmentation_audit.report import write_report
@@ -21,18 +22,34 @@ def parser():
     root = argparse.ArgumentParser(
         prog="segmentation-audit",
         description="Guided, evidence-backed network segmentation testing.",
+        formatter_class=RawDescriptionRichHelpFormatter,
     )
     sub = root.add_subparsers(dest="command", required=True)
-    init = sub.add_parser("init", help="Create an assessment plan interactively.")
-    init.add_argument("plan", help="New JSON assessment plan")
-    plan = sub.add_parser("plan", help="Validate and display the assessment matrix.")
+    init = sub.add_parser(
+        "init", help="Create an assessment plan interactively.",
+        formatter_class=RawDescriptionRichHelpFormatter,
+    )
+    init.add_argument(
+        "plan", nargs="?", default="plan.json", metavar="PLAN",
+        help="Output plan file (default: plan.json)",
+    )
+    plan = sub.add_parser(
+        "plan", help="Validate and display the assessment matrix.",
+        formatter_class=RawDescriptionRichHelpFormatter,
+    )
     plan.add_argument("plan", help="JSON assessment plan")
-    run = sub.add_parser("run", help="Run one case from the current source segment.")
+    run = sub.add_parser(
+        "run", help="Run one case from the current source segment.",
+        formatter_class=RawDescriptionRichHelpFormatter,
+    )
     run.add_argument("plan", help="JSON assessment plan")
     run.add_argument("--case", required=True, help="Case ID to run")
     run.add_argument("--output", default="assessment", help="Evidence directory")
     run.add_argument("--yes", action="store_true", help="Confirm the displayed authorised scan")
-    report = sub.add_parser("report", help="Generate offline HTML, JSON and Markdown.")
+    report = sub.add_parser(
+        "report", help="Generate offline HTML, JSON and Markdown.",
+        formatter_class=RawDescriptionRichHelpFormatter,
+    )
     report.add_argument("plan", help="JSON assessment plan")
     report.add_argument("--output", default="assessment", help="Evidence directory")
     report.add_argument("--csacyber", action="store_true", help=argparse.SUPPRESS)

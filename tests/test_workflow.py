@@ -1,5 +1,8 @@
 import copy
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -208,6 +211,47 @@ class WorkflowTests(unittest.TestCase):
         with patch("sys.stdin.isatty", return_value=True):
             self.assertEqual(cli.main(["init", str(destination)]), 1)
         self.assertEqual(load_plan(destination), plan)
+
+    def test_init_uses_default_filename(self):
+        directory = self.root / "new-engagement"
+        directory.mkdir()
+        destination = directory / "plan.json"
+        answers = iter([
+            "Engagement", "data-pos", "Data", "192.0.2.0/24", "POS",
+            "198.51.100.0/30", "", "isolated", "n", "443", "20", "", "n",
+        ])
+        previous = Path.cwd()
+        try:
+            os.chdir(directory)
+            with patch("sys.stdin.isatty", return_value=True), \
+                 patch("builtins.input", side_effect=lambda _: next(answers)):
+                self.assertEqual(cli.main(["init"]), 0)
+        finally:
+            os.chdir(previous)
+        self.assertEqual(load_plan(destination)["cases"][0]["id"], "data-pos")
+
+    def test_help_is_coloured_and_retains_options(self):
+        env = os.environ.copy()
+        env.pop("NO_COLOR", None)
+        env["FORCE_COLOR"] = "1"
+        env["TERM"] = "xterm"
+        for args, expected in ((["--help"], "init"), (["init", "--help"], "plan.json"),
+                               (["run", "--help"], "--case")):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [sys.executable, "-m", "segmentation_audit.cli", *args],
+                    cwd=ROOT, env=env, capture_output=True, text=True, check=True,
+                )
+                self.assertIn("\x1b[", result.stdout)
+                self.assertIn(expected, result.stdout)
+        env.pop("FORCE_COLOR")
+        env["NO_COLOR"] = "1"
+        result = subprocess.run(
+            [sys.executable, "-m", "segmentation_audit.cli", "--help"],
+            cwd=ROOT, env=env, capture_output=True, text=True, check=True,
+        )
+        self.assertNotIn("\x1b[", result.stdout)
+        self.assertIn("init", result.stdout)
 
     def test_interactive_plan_retries_invalid_case(self):
         destination = self.root / "retry.json"

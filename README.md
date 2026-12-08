@@ -19,9 +19,9 @@ python3 -m pip install .
 segmentation-audit --help
 ```
 
-If Rich is already available, the tool can also be run from the checkout
-without installation using `python3 -m segmentation_audit.cli` in place of
-`segmentation-audit`.
+If Rich and rich-argparse are already available, the tool can also be run from
+the checkout without installation using `python3 -m segmentation_audit.cli`
+in place of `segmentation-audit`.
 
 Only test explicitly authorised targets, ports and protocols. Confirm the
 scan rate, exclusions, timing and suitability of testing production devices
@@ -30,13 +30,15 @@ placeholders, not targets.
 
 ## Workflow
 
-1. Create a plan interactively in a secure engagement directory:
+1. In a secure engagement directory, create a plan interactively:
 
    ```bash
-   segmentation-audit init /secure/engagement/plan.json
+   segmentation-audit init
    ```
 
-   Alternatively, copy `example-plan.json` there and edit it. Each
+   This creates `plan.json` in the current directory. Optionally, supply a
+   different output path after `init`. Alternatively, copy `example-plan.json`
+   to the engagement directory and edit it. Each
    case describes one direction, one expected source IPv4 network and one
    destination IPv4 address or CIDR. Specify any exclusions, ICMP and TCP
    checks, and an approved Nmap maximum rate. The example ports are
