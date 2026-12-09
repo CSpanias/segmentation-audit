@@ -294,11 +294,11 @@ def numbered_cases(plan):
 
 
 def show_plan(plan, selected_id=None):
-    section("Assessment Matrix")
+    section(f"{plan['engagement']}: Assessment Matrix")
     table = Table()
     for name in ("ID", "Source", "Destination", "Expected", "Checks"):
         table.add_column(name, style="cyan" if name == "ID" else None, overflow="fold")
-    profiles = {}
+    case_details = []
     for number, case in numbered_cases(plan):
         if selected_id is not None and case["id"] != selected_id:
             continue
@@ -313,15 +313,14 @@ def show_plan(plan, selected_id=None):
         if case.get("udp_ports"):
             checks.append("UDP")
             details.append("UDP " + ",".join(map(str, case["udp_ports"])))
-        profiles.setdefault("; ".join(details), []).append(f"{number} ({case['id']})")
+        case_details.append(f"Case {number} ({case['id']}): {'; '.join(details)}")
         table.add_row(
             number, f"{case['source']} ({case['source_network']})",
             f"{case['destination']} ({case['targets']})", case["expected"], "; ".join(checks),
         )
     console.print(table)
-    for profile, numbers in profiles.items():
-        console.print(Text(f"Cases {', '.join(numbers)}: {profile}"))
-    console.print(Text(f"Engagement: {plan['engagement']}"))
+    for detail in case_details:
+        console.print(Text(detail))
 
 
 def main(argv=None):

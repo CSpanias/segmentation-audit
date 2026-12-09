@@ -418,7 +418,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(cli.main(["run", str(self.plan_path), "--case", selection, "--yes"]), 0)
                 self.assertEqual(route.call_args.args[0]["id"], "second")
                 self.assertRegex(output.getvalue(), r"│ 2\s+│ Data")
-                self.assertIn("2 (second): ICMP; TCP 443", output.getvalue())
+                self.assertIn("Case 2 (second): ICMP; TCP 443", output.getvalue())
                 self.assertNotRegex(output.getvalue(), r"\n[ \t]*\n[ \t]*\n")
         with patch("segmentation_audit.cli.verify_routes") as route:
             self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "0", "--yes"]), 1)
@@ -458,14 +458,19 @@ class WorkflowTests(unittest.TestCase):
         with patch("segmentation_audit.cli.console", Console(file=output, width=120)):
             cli.show_plan({"engagement": "Example", "cases": cases})
         text = output.getvalue()
+        self.assertTrue(text.startswith("[Example: Assessment Matrix]\n"))
+        self.assertNotIn("Engagement: Example", text)
         rows = [line for line in text.splitlines() if line.startswith("│")]
         self.assertEqual(len(rows), 3)
         for number, line in enumerate(rows, start=1):
             self.assertRegex(line, rf"│ {number}\s+│")
             self.assertIn("ICMP; TCP; UDP", line)
-        compact_text = " ".join(text.split())
-        self.assertIn("1 (data-to-pos), 2 (voice-to-pos), 3 (security-to-pos):", compact_text)
-        self.assertIn("TCP 22,80,443,445,1433,3389,8080,8443; UDP 53,123,161", compact_text)
+        for number, name in enumerate(("data", "voice", "security"), start=1):
+            self.assertIn(
+                f"Case {number} ({name}-to-pos): ICMP; "
+                "TCP 22,80,443,445,1433,3389,8080,8443; UDP 53,123,161",
+                text,
+            )
         output = io.StringIO()
         with patch("segmentation_audit.cli.console", Console(file=output, width=120)):
             cli.show_plan(load_plan(ROOT / "example-plan.json"))
