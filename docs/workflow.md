@@ -17,7 +17,8 @@ Press Enter to add another network, or enter `n` when the list is complete.
 Then create directed cases by selecting the numbered source and destination
 networks and the expected access: `isolated`, `allowed` or `unknown`.
 The tool generates a case name for each pair. For example, `site1-data` to
-`pos` becomes `site1-data-to-pos`.
+`pos` becomes `site1-data-to-pos`. Press Enter to add another directed test,
+or enter `n` when the plan is complete.
 
 For each case, choose ICMP, TCP and/or UDP. TCP suggests ports
 `22,80,443,445,1433,3389,8080,8443`; optional UDP suggests `53,123,161`.

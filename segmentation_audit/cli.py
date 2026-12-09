@@ -272,7 +272,7 @@ def create_plan(path):
             }
             validate_case(case)
             cases.append(case)
-            if not ask_value("Add another directed test? (y/n)", parse_yes_no):
+            if not ask_value("Add another directed test? (Y/n)", parse_yes_no_default_yes):
                 break
     except EOFError as exc:
         raise AuditError("Plan creation interrupted; no plan was saved.") from exc

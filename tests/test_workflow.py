@@ -347,7 +347,7 @@ class WorkflowTests(unittest.TestCase):
         destination = self.root / "created.json"
         answers = iter([
             "Engagement", "Data", "192.0.2.0/24", "y", "POS", "198.51.100.0/30", "n",
-            "1", "2", "", "1", "", "", "", "", "", "", "", "y",
+            "1", "2", "", "1", "", "", "", "", "", "", "", "",
             "1", "2", "", "1", "y", "n", "n", "20", "", "n",
         ])
         output = io.StringIO()
@@ -369,6 +369,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("Run ICMP echo discovery? (Y/n)", output.getvalue())
         self.assertIn("Run TCP checks? (Y/n)", output.getvalue())
         self.assertIn("Run UDP checks? (Y/n)", output.getvalue())
+        self.assertIn("Add another directed test? (Y/n)", output.getvalue())
         self.assertIn("[!]", output.getvalue())
         self.assertIn("UDP scans require privileges", output.getvalue())
         self.assertIn("Approved Nmap maximum rate (packets/s; default 20)", output.getvalue())
