@@ -40,7 +40,7 @@ def prompt(label):
 
 
 def section(title):
-    console.print(Text(f"\n[{title}]\n", style="bold cyan"))
+    console.print(Text(f"[{title}]\n", style="bold cyan"))
 
 
 def ask_value(label, parse):
@@ -80,6 +80,10 @@ def parse_yes_no(value):
     if value.lower() not in {"y", "n"}:
         raise AuditError("Enter y or n.")
     return value.lower() == "y"
+
+
+def parse_yes_no_default_yes(value):
+    return parse_yes_no(value or "y")
 
 
 def parse_ports(value, default, protocol, ident):
@@ -134,7 +138,7 @@ def parser():
     )
     run.add_argument("--case", required=True, help="Case number or case ID to run")
     run.add_argument("--output", default="assessment", help="Evidence directory")
-    run.add_argument("--yes", action="store_true", help="Confirm the displayed authorised scan")
+    run.add_argument("--yes", action="store_true", help="Skip SCAN confirmation for authorised automation")
     report = sub.add_parser(
         "report", help="Generate offline HTML, JSON and Markdown.",
         formatter_class=RawDescriptionRichHelpFormatter,
@@ -176,7 +180,7 @@ def create_plan(path):
                 lambda value: checked(value, validate_source, name),
             )
             networks[name.casefold()] = (name, cidr)
-            if not ask_value("Add another network? (y/n)", parse_yes_no):
+            if not ask_value("Add another network? (Y/n)", parse_yes_no_default_yes):
                 break
         cases = []
         while True:
@@ -228,20 +232,22 @@ def create_plan(path):
             )
             while True:
                 section("Checks")
-                icmp = ask_value("Run ICMP echo discovery? (y/n)", parse_yes_no)
+                icmp = ask_value("Run ICMP echo discovery? (Y/n)", parse_yes_no_default_yes)
                 tcp_ports = []
-                if ask_value("Run TCP checks? (y/n)", parse_yes_no):
+                if ask_value("Run TCP checks? (Y/n)", parse_yes_no_default_yes):
                     console.print(Text(f"Default TCP ports: {DEFAULT_TCP_PORTS}", style="yellow"))
                     tcp_ports = ask_value(
                         "TCP ports (Enter for defaults, 'none' to skip)",
                         lambda value: parse_ports(value, DEFAULT_TCP_PORTS, "tcp", case_id),
                     )
                 udp_ports = []
-                if ask_value("Run UDP checks? (y/n)", parse_yes_no):
+                if ask_value("Run UDP checks? (Y/n)", parse_yes_no_default_yes):
                     console.print(Text(f"Suggested UDP ports: {DEFAULT_UDP_PORTS}", style="yellow"))
-                    console.print(Text(
+                    warning = Text("[!] ", style="yellow")
+                    warning.append(
                         "UDP scans require privileges, can be slow and often produce inconclusive results."
-                    ))
+                    )
+                    console.print(warning)
                     udp_ports = ask_value(
                         "UDP ports (Enter for defaults, 'none' to skip)",
                         lambda value: parse_ports(value, DEFAULT_UDP_PORTS, "udp", case_id),
@@ -254,8 +260,8 @@ def create_plan(path):
             console.print(Text("Confirm all selected ports and protocols are authorised.", style="yellow"))
             console.print()
             rate = ask_value(
-                "Approved Nmap maximum rate (packets/s; e.g. 20)",
-                lambda value: parse_rate(value, case_id),
+                "Approved Nmap maximum rate (packets/s; default 20)",
+                lambda value: parse_rate(value or "20", case_id),
             )
             case = {
                 "id": case_id, "source": source, "source_network": source_network,
@@ -288,25 +294,33 @@ def numbered_cases(plan):
 
 
 def show_plan(plan, selected_id=None):
-    console.print(Text("\n[Assessment Matrix]\n", style="bold cyan"))
+    section("Assessment Matrix")
     table = Table()
-    for name in ("ID", "Case", "Source", "Destination", "Expected", "Checks"):
-        table.add_column(name, style="cyan" if name in {"ID", "Case"} else None, overflow="fold")
+    for name in ("ID", "Source", "Destination", "Expected", "Checks"):
+        table.add_column(name, style="cyan" if name == "ID" else None, overflow="fold")
+    profiles = {}
     for number, case in numbered_cases(plan):
         if selected_id is not None and case["id"] != selected_id:
             continue
         checks = []
+        details = []
         if case["icmp"]:
             checks.append("ICMP")
+            details.append("ICMP")
         if case["tcp_ports"]:
-            checks.append("TCP " + ",".join(map(str, case["tcp_ports"])))
+            checks.append("TCP")
+            details.append("TCP " + ",".join(map(str, case["tcp_ports"])))
         if case.get("udp_ports"):
-            checks.append("UDP " + ",".join(map(str, case["udp_ports"])))
+            checks.append("UDP")
+            details.append("UDP " + ",".join(map(str, case["udp_ports"])))
+        profiles.setdefault("; ".join(details), []).append(f"{number} ({case['id']})")
         table.add_row(
-            number, case["id"], f"{case['source']}\n{case['source_network']}",
-            f"{case['destination']}\n{case['targets']}", case["expected"], "; ".join(checks),
+            number, f"{case['source']} ({case['source_network']})",
+            f"{case['destination']} ({case['targets']})", case["expected"], "; ".join(checks),
         )
     console.print(table)
+    for profile, numbers in profiles.items():
+        console.print(Text(f"Cases {', '.join(numbers)}: {profile}"))
     console.print(Text(f"Engagement: {plan['engagement']}"))
 
 
@@ -349,6 +363,7 @@ def main(argv=None):
             console.print(Text("[*] Checking the route to every non-excluded target...", style="cyan"))
             source, interface = verify_routes(case)
             planned = commands(case, source, interface)
+            console.print()
             show_plan(plan, selected_id=case["id"])
             console.print(Text(f"\nSource IP: {source}; interface: {interface}"))
             console.print(Text(f"Exclusions: {', '.join(case['exclude']) or 'none'}"))

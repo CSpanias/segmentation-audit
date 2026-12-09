@@ -85,36 +85,111 @@ def _observation_text(item):
     return f"{item['host']}: {item['port']}/{item['protocol']} {item['state']} ({item['reason']})"
 
 
+def _markdown_cell(value):
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
 def narrative(report):
+    completed = any(row["run"] and row["run"].get("status") == "complete" for row in report["cases"])
+    attempted = any(row["run"] for row in report["cases"])
     lines = [
         "## SC-1874 - Network Segregation Review",
         "",
-        "Testing, where completed, sampled communication paths between the source and destination networks "
-        "listed below. Results are limited to the specified targets, protocols, ports, vantage "
-        "points and testing times. A lack of response does not prove complete isolation; target "
-        "availability and host firewalls may affect results. Closed-port responses may originate "
-        "from an intermediate device. UDP open|filtered results are inconclusive. "
-        "Review all observations against the client's requirements.",
+        "### Commentary",
         "",
     ]
+    if completed:
+        lines.append(
+            "Network segregation was assessed through sampled connectivity testing from the "
+            "source networks listed below, where completed. Any incomplete or untested cases "
+            "remain outstanding."
+        )
+    elif attempted:
+        lines.append(
+            "Connectivity testing was attempted, but no planned case completed. "
+            "Incomplete and untested cases remain outstanding; the planned access has "
+            "not been independently verified."
+        )
+    else:
+        lines.append(
+            "The planned connectivity tests were not performed. The expected access has not "
+            "been independently verified."
+        )
+    lines.extend([
+        "",
+        "The planned paths and expected access are summarised below alongside the test outcomes. "
+        "Expected access reflects the assessment plan and is not a verified firewall policy.",
+        "",
+        "| Source Network | Destination Network | Expected Access | Test Outcome |",
+        "| --- | --- | --- | --- |",
+    ])
+    for row in report["cases"]:
+        case = row["case"]
+        cells = (
+            f"{case['source']} ({case['source_network']})",
+            f"{case['destination']} ({case['targets']})",
+            case["expected"].capitalize(),
+            row["outcome"],
+        )
+        lines.append("| " + " | ".join(_markdown_cell(value) for value in cells) + " |")
+    notes = [(row["case"]["id"], row["case"].get("notes", "").strip())
+             for row in report["cases"] if row["case"].get("notes", "").strip()]
+    if notes:
+        lines.extend(["", "Plan notes provided by the tester, not verified by the tool:", ""])
+        for case_id, note in notes:
+            lines.append(f"- {case_id}: {' '.join(note.splitlines())}")
+    lines.extend([
+        "",
+        "The observations are limited to the selected targets, protocols, ports, source hosts "
+        "and testing times. A lack of response does not prove isolation, as target availability "
+        "and host firewalls may affect results. Closed-port responses may originate from an "
+        "intermediate device. UDP open|filtered results are inconclusive. The tool does not "
+        "review firewall configurations or automatically confirm findings.",
+        "",
+        "Test details, where available:",
+        "",
+    ])
     for row in report["cases"]:
         case, run = row["case"], row["run"]
+        if not run:
+            continue
         lines.append(
-            f"- {case['source']} ({case['source_network']}) to {case['destination']} "
-            f"({case['targets']}): expected {case['expected']}; {row['outcome'].lower()}."
+            f"- {case['id']}: {row['outcome']}. "
+            f"Source IP: {run['source_ip']}; started: {run['started_at']}; "
+            f"ICMP: {'selected' if case['icmp'] else 'not selected'}; "
+            f"TCP ports: {', '.join(map(str, case['tcp_ports'])) or 'none'}; "
+            f"UDP ports: {', '.join(map(str, case.get('udp_ports', []))) or 'none'}; "
+            f"exclusions: {', '.join(case['exclude']) or 'none'}."
         )
-        if run:
-            lines.append(
-                f"  Source IP: {run['source_ip']}; started: {run['started_at']}; "
-                f"ICMP: {'selected' if case['icmp'] else 'not selected'}; "
-                f"TCP ports: {', '.join(map(str, case['tcp_ports'])) or 'none'}; "
-                f"UDP ports: {', '.join(map(str, case.get('udp_ports', []))) or 'none'}; "
-                f"exclusions: {', '.join(case['exclude']) or 'none'}."
-            )
-            for observation in row["observations"]:
-                lines.append(f"  - {_observation_text(observation)}")
-            if run.get("error"):
-                lines.append(f"  Error: {run['error']}")
+        for observation in row["observations"]:
+            lines.append(f"  - {_observation_text(observation)}")
+        if run.get("error"):
+            lines.append(f"  Error: {run['error']}")
+    if not attempted:
+        lines.append("No test evidence is available.")
+    lines.extend([
+        "",
+        "### Remediation",
+        "",
+        "Review the observations against the agreed segmentation policy and business "
+        "requirements. In particular:",
+        "",
+        "- Document approved communication paths, including direction, source, destination, "
+        "protocols and ports.",
+        "- Restrict traffic between networks to required services and apply a default-deny "
+        "approach where appropriate.",
+        "- Investigate responses on paths expected to be isolated and verify whether they "
+        "originate from the destination or an intermediate device.",
+        "- Document and approve exceptions, review them regularly, and remove obsolete rules.",
+        "- Where authorised, retest untested, incomplete, inconclusive or silent paths using "
+        "known-live destinations and corroborating evidence.",
+        "",
+        "### References",
+        "",
+        "- [OWASP Network Segmentation Cheat Sheet]"
+        "(https://cheatsheetseries.owasp.org/cheatsheets/Network_Segmentation_Cheat_Sheet.html)",
+        "- [Nmap Port Scanning Basics](https://nmap.org/book/man-port-scanning-basics.html)",
+    ])
     return "\n".join(lines)
 
 

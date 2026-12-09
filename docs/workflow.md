@@ -13,6 +13,7 @@ segmentation-audit init
 ```
 
 Enter names and exact IPv4 addresses or CIDRs for the networks involved.
+Press Enter to add another network, or enter `n` when the list is complete.
 Then create directed cases by selecting the numbered source and destination
 networks and the expected access: `isolated`, `allowed` or `unknown`.
 The tool generates a case name for each pair. For example, `site1-data` to
@@ -20,9 +21,11 @@ The tool generates a case name for each pair. For example, `site1-data` to
 
 For each case, choose ICMP, TCP and/or UDP. TCP suggests ports
 `22,80,443,445,1433,3389,8080,8443`; optional UDP suggests `53,123,161`.
-Press Enter to use a suggested list or enter an approved list of your own.
-Select `none` or decline the protocol to skip it. The tool also asks for
-an approved Nmap maximum rate.
+The ICMP, TCP and UDP prompts default to yes. Press Enter to use a suggested
+port list or enter an approved list of your own. Select `none` or enter `n`
+at the protocol prompt to skip it. Only select authorised checks. The tool
+also asks for an approved Nmap maximum rate, defaulting to 20 packets per
+second. Use the default only if it is approved for the engagement.
 
 Destination exclusions are addresses **within the target range** that must
 not be scanned. An allowed source exception is a separate case, not an
@@ -41,6 +44,7 @@ segmentation-audit plan
 ```
 
 Check the source, destination, expected access and checks for every case.
+The matrix summarises protocols; the complete port lists appear beneath it.
 Only explicitly defined cases will be tested. The sample
 `example-plan.json` uses documentation addresses and must not be treated as
 an authorised scope.

@@ -28,8 +28,9 @@ checks may require elevated privileges.
    ```
 
    Enter named IPv4 networks, then select the source, destination and
-   expected access by number for each directed case. Choose ICMP, TCP and/or UDP;
-   the suggested port lists can be changed.
+   expected access by number for each directed case. ICMP, TCP and UDP
+   default to yes; skip any checks that are not authorised. The suggested
+   port lists can be changed.
 
 2. **Review the matrix:**
 

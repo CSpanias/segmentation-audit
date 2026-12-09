@@ -26,3 +26,8 @@ The report uses the latest run matching each case and engagement name.
 Editing a case or changing the engagement name means previous runs no longer
 match it. Incomplete runs and their available evidence remain in the output
 directory. Regenerating the report replaces the report files, not the runs.
+
+The draft commentary includes the planned paths, test outcomes, available
+evidence, general remediation guidance and references. Expected access comes
+from the plan, not a firewall configuration review. Review and tailor the
+draft to the engagement before using it in a report.

@@ -15,7 +15,7 @@ from rich.console import Console
 
 from segmentation_audit import cli
 from segmentation_audit.plan import AuditError, fingerprint, load_plan, targets_for, validate_case
-from segmentation_audit.report import collect, render_html, write_report
+from segmentation_audit.report import collect, narrative, render_html, write_report
 from segmentation_audit.scan import commands, execute, parse_nmap, verify_routes
 
 
@@ -209,7 +209,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(xml.find(".//item").get("hostname"), "network.example")
         findings = xml.findall(".//vulnerability")
         self.assertEqual([finding.get("id") for finding in findings], ["SC-1874"])
-        self.assertIn("443/tcp open", findings[0].findtext("information"))
+        draft = (self.root / "commentary.md").read_text(encoding="utf-8").strip()
+        self.assertEqual(findings[0].findtext("information"), draft)
+        self.assertIn("| Data (192.0.2.0/24) | POS (198.51.100.0/30) | Isolated | "
+                      "Connectivity observed |", draft)
+        self.assertIn("443/tcp open", draft)
+        self.assertIn("Source IP: 192.0.2.8", draft)
+        self.assertIn("exclusions: 198.51.100.3", draft)
+        self.assertIn("### Remediation", draft)
+        self.assertIn("### References", draft)
         changed = copy.deepcopy(self.plan)
         changed["cases"][0]["tcp_ports"] = [80]
         self.assertEqual(collect(changed, self.root)["cases"][0]["outcome"], "Not tested")
@@ -223,6 +231,10 @@ class WorkflowTests(unittest.TestCase):
         row = collect(self.plan, self.root)["cases"][0]
         self.assertEqual(row["outcome"], "Incomplete")
         self.assertIn("route changed", row["run"]["error"])
+        draft = narrative(collect(self.plan, self.root))
+        self.assertIn("testing was attempted, but no planned case completed", draft)
+        self.assertIn("route changed", draft)
+        self.assertNotIn("was assessed through sampled connectivity testing", draft)
 
     def test_nmap_failure_preserves_errors_and_report_has_no_missing_xml_link(self):
         failure = SimpleNamespace(returncode=1, stdout="", stderr="insufficient privileges")
@@ -244,9 +256,27 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(report["cases"][0]["outcome"], "Not tested")
         xml = ET.parse(self.root / "report.xml")
         self.assertEqual(xml.find(".//vulnerability").get("id"), "SC-1874")
-        self.assertIn("not tested", xml.findtext(".//information"))
-        self.assertIn("where completed", xml.findtext(".//information"))
+        draft = xml.findtext(".//information")
+        self.assertIn("connectivity tests were not performed", draft)
+        self.assertIn("| Data (192.0.2.0/24) | POS (198.51.100.0/30) | Isolated | Not tested |", draft)
+        self.assertIn("Expected access reflects the assessment plan", draft)
+        self.assertIn("The tool does not review firewall configurations", draft)
+        self.assertIn("### Commentary", draft)
+        self.assertIn("### Remediation", draft)
+        self.assertIn("### References", draft)
+        self.assertIn("[OWASP Network Segmentation Cheat Sheet]", draft)
+        self.assertIn("[Nmap Port Scanning Basics]", draft)
+        self.assertNotIn("was assessed through sampled connectivity testing", draft)
         self.assertIn("SC-1874 - Network Segregation Review", render_html(report))
+
+    def test_commentary_table_escapes_network_labels(self):
+        plan = copy.deepcopy(self.plan)
+        plan["cases"][0]["source"] = "Data | Office\nNetwork"
+        plan["cases"][0]["notes"] = "Client supplied policy context"
+        draft = narrative(collect(plan, self.root))
+        self.assertIn(r"Data \| Office Network (192.0.2.0/24)", draft)
+        self.assertIn("Plan notes provided by the tester, not verified by the tool:", draft)
+        self.assertIn("- data-pos: Client supplied policy context", draft)
 
     def test_html_escapes_plan_fields(self):
         plan = copy.deepcopy(self.plan)
@@ -291,7 +321,7 @@ class WorkflowTests(unittest.TestCase):
         destination = self.root / "created.json"
         answers = iter([
             "Engagement", "Data", "192.0.2.0/24", "y", "POS", "198.51.100.0/30", "n",
-            "1", "2", "", "1", "y", "y", "", "y", "", "20", "", "y",
+            "1", "2", "", "1", "", "", "", "", "", "", "", "y",
             "1", "2", "", "1", "y", "n", "n", "20", "", "n",
         ])
         output = io.StringIO()
@@ -301,13 +331,21 @@ class WorkflowTests(unittest.TestCase):
              patch("builtins.input", side_effect=lambda _: next(answers)):
             self.assertEqual(cli.main(["init", str(destination)]), 0)
         cases = load_plan(destination)["cases"]
+        self.assertTrue(cases[0]["icmp"])
         self.assertEqual(cases[0]["tcp_ports"], [22, 80, 443, 445, 1433, 3389, 8080, 8443])
         self.assertEqual(cases[0]["udp_ports"], [53, 123, 161])
+        self.assertEqual(cases[0]["max_rate"], 20)
         self.assertEqual(cases[1]["tcp_ports"], [])
         self.assertEqual(cases[1]["udp_ports"], [])
         self.assertEqual([case["id"] for case in cases], ["data-to-pos", "data-to-pos-2"])
         self.assertIn("\x1b[", output.getvalue())
         self.assertIn("Default TCP ports:", output.getvalue())
+        self.assertIn("Run ICMP echo discovery? (Y/n)", output.getvalue())
+        self.assertIn("Run TCP checks? (Y/n)", output.getvalue())
+        self.assertIn("Run UDP checks? (Y/n)", output.getvalue())
+        self.assertIn("[!]", output.getvalue())
+        self.assertIn("UDP scans require privileges", output.getvalue())
+        self.assertIn("Approved Nmap maximum rate (packets/s; default 20)", output.getvalue())
         self.assertIn("[Networks]", output.getvalue())
         self.assertIn("[Checks]", output.getvalue())
         self.assertIn("\n\n", output.getvalue())
@@ -363,6 +401,8 @@ class WorkflowTests(unittest.TestCase):
                 help_text = parser._subparsers._group_actions[0].choices[command].format_help()
                 self.assertIn("PLAN_FILE", help_text)
                 self.assertIn("plan.json", help_text)
+                if command == "run":
+                    self.assertIn("Skip SCAN confirmation", help_text)
 
     def test_run_selects_numbered_case_and_displays_original_number(self):
         second = {**self.case, "id": "second", "destination": "Second"}
@@ -377,7 +417,9 @@ class WorkflowTests(unittest.TestCase):
                  patch("segmentation_audit.cli.execute", return_value=(self.root, {"checks": []})):
                 self.assertEqual(cli.main(["run", str(self.plan_path), "--case", selection, "--yes"]), 0)
                 self.assertEqual(route.call_args.args[0]["id"], "second")
-                self.assertRegex(output.getvalue(), r"│ 2\s+│ second\s+│")
+                self.assertRegex(output.getvalue(), r"│ 2\s+│ Data")
+                self.assertIn("2 (second): ICMP; TCP 443", output.getvalue())
+                self.assertNotRegex(output.getvalue(), r"\n[ \t]*\n[ \t]*\n")
         with patch("segmentation_audit.cli.verify_routes") as route:
             self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "0", "--yes"]), 1)
             route.assert_not_called()
@@ -392,8 +434,8 @@ class WorkflowTests(unittest.TestCase):
         output = io.StringIO()
         with patch("segmentation_audit.cli.console", Console(file=output, width=160)):
             self.assertEqual(cli.main(["plan", str(self.plan_path)]), 0)
-        self.assertRegex(output.getvalue(), r"│ 2\s+│ other\s+│")
-        self.assertRegex(output.getvalue(), r"│ 3\s+│ 1\s+│")
+        self.assertIn("2 (other)", output.getvalue())
+        self.assertIn("3 (1)", output.getvalue())
         for selection, expected in (("1", "1"), ("2", "other"), ("3", "1")):
             with self.subTest(selection=selection), \
                  patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")) as route, \
@@ -402,6 +444,34 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(cli.main(["run", str(self.plan_path), "--case", selection, "--yes"]), 0)
                 self.assertEqual(route.call_args.args[0]["id"], expected)
 
+    def test_matrix_keeps_typical_cases_on_one_line_and_shows_full_checks(self):
+        cases = []
+        for name, network in (("data", "192.0.2.0/24"), ("voice", "198.51.100.0/24"),
+                              ("security", "203.0.113.0/24")):
+            cases.append({
+                **self.case, "id": f"{name}-to-pos", "source": name.capitalize(),
+                "source_network": network, "destination": "POS", "targets": "198.51.100.1",
+                "tcp_ports": [22, 80, 443, 445, 1433, 3389, 8080, 8443],
+                "udp_ports": [53, 123, 161],
+            })
+        output = io.StringIO()
+        with patch("segmentation_audit.cli.console", Console(file=output, width=120)):
+            cli.show_plan({"engagement": "Example", "cases": cases})
+        text = output.getvalue()
+        rows = [line for line in text.splitlines() if line.startswith("│")]
+        self.assertEqual(len(rows), 3)
+        for number, line in enumerate(rows, start=1):
+            self.assertRegex(line, rf"│ {number}\s+│")
+            self.assertIn("ICMP; TCP; UDP", line)
+        compact_text = " ".join(text.split())
+        self.assertIn("1 (data-to-pos), 2 (voice-to-pos), 3 (security-to-pos):", compact_text)
+        self.assertIn("TCP 22,80,443,445,1433,3389,8080,8443; UDP 53,123,161", compact_text)
+        output = io.StringIO()
+        with patch("segmentation_audit.cli.console", Console(file=output, width=120)):
+            cli.show_plan(load_plan(ROOT / "example-plan.json"))
+        rows = [line for line in output.getvalue().splitlines() if line.startswith("│")]
+        self.assertEqual(len(rows), 2)
+
     def test_interactive_plan_retries_only_the_invalid_field(self):
         destination = self.root / "retry.json"
         answers = iter([
@@ -409,7 +479,7 @@ class WorkflowTests(unittest.TestCase):
             "POS", "198.51.100.0/30", "n",
             "unknown", "0", "3", "1", "", "3", "2", "203.0.113.1", "",
             "maybe", "0", "4", "1", "?", "n", "y", "bad-port", "443",
-            "y", "53,53", "53", "", "0", "10001", "20", "Example", "n",
+            "y", "53,53", "53", "bad-rate", "0", "10001", "20", "Example", "n",
         ])
         with patch("sys.stdin.isatty", return_value=True), \
              patch("builtins.input", side_effect=lambda _: next(answers)):
@@ -425,16 +495,23 @@ class WorkflowTests(unittest.TestCase):
     def test_interactive_numbered_choices_map_to_networks_and_expected_access(self):
         destination = self.root / "choices.json"
         answers = iter([
-            "Engagement", "Data VLAN", "192.0.2.0/24", "y",
+            "Engagement", "Data VLAN", "192.0.2.0/24", "",
             "POS VLAN", "198.51.100.0/30", "n",
-            "1", "2", "", "1", "y", "n", "n", "20", "", "y",
+            "0", "1", "2", "", "maybe", "1", "y", "n", "n", "20", "", "y",
             "2", "1", "", "2", "y", "n", "n", "20", "", "y",
             "1", "2", "", "3", "y", "n", "n", "20", "", "n",
         ])
         output = io.StringIO()
+
+        def answer(prompt):
+            value = next(answers)
+            output.write(prompt + value + "\n")
+            return value
+
         with patch("sys.stdin.isatty", return_value=True), \
+             patch("sys.stderr", output), \
              patch("segmentation_audit.cli.console", Console(file=output, width=120)), \
-             patch("builtins.input", side_effect=lambda _: next(answers)):
+             patch("builtins.input", side_effect=answer):
             self.assertEqual(cli.main(["init", str(destination)]), 0)
         cases = load_plan(destination)["cases"]
         self.assertEqual([case["expected"] for case in cases], ["isolated", "allowed", "unknown"])
@@ -442,12 +519,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual((cases[1]["source_network"], cases[1]["targets"]),
                          ("198.51.100.0/30", "192.0.2.0/24"))
         text = output.getvalue()
+        self.assertIn("Add another network? (Y/n)", text)
         self.assertRegex(text, r"ID\s+┃ Network\s+┃ IPv4 address / CIDR")
         self.assertRegex(text, r"1\s+│ Data VLAN\s+│ 192\.0\.2\.0/24")
         self.assertRegex(text, r"2\s+│ POS VLAN\s+│ 198\.51\.100\.0/30")
         self.assertIn("  1. Data VLAN\n  2. POS VLAN", text)
         self.assertIn("  1. Isolated\n  2. Allowed\n  3. Unknown", text)
         self.assertNotIn("Expected access (", text)
+        self.assertNotRegex(text, r"\n[ \t]*\n[ \t]*\n")
+
+    def test_section_has_one_blank_line_after_prompt(self):
+        for label, value, title in (
+            ("Engagement name", "Engagement", "Networks"),
+            ("Select an option", "1", "Checks"),
+        ):
+            output = io.StringIO()
+
+            def answer(prompt):
+                output.write(prompt + value + "\n")
+                return value
+
+            with self.subTest(section=title), \
+                 patch("segmentation_audit.cli.console", Console(file=output)), \
+                 patch("builtins.input", side_effect=answer):
+                cli.prompt(label)
+                cli.section(title)
+            self.assertIn(f"  > {value}\n\n[{title}]\n\n", output.getvalue())
 
 
 if __name__ == "__main__":
