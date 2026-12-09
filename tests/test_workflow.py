@@ -1,7 +1,9 @@
 import copy
+import html
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,9 @@ from rich.console import Console
 
 from segmentation_audit import cli
 from segmentation_audit.plan import AuditError, fingerprint, load_plan, targets_for, validate_case
-from segmentation_audit.report import collect, narrative, render_html, write_report
+from segmentation_audit.report import (
+    collect, commentary, narrative, remediation, render_html, write_report,
+)
 from segmentation_audit.scan import commands, execute, parse_nmap, verify_routes
 
 
@@ -282,9 +286,31 @@ class WorkflowTests(unittest.TestCase):
         plan = copy.deepcopy(self.plan)
         plan["engagement"] = "<script>alert(1)</script>"
         plan["cases"][0]["source"] = "</textarea><script>alert(1)</script>"
-        html = render_html(collect(plan, self.root))
-        self.assertNotIn("<script>alert(1)</script>", html)
-        self.assertIn("&lt;script&gt;", html)
+        plan["cases"][0]["notes"] = "[unsafe](javascript:alert(1)) ![tracker](https://example.test/a.png)"
+        report_html = render_html(collect(plan, self.root))
+        self.assertNotIn("<script>alert(1)</script>", report_html)
+        self.assertIn("&lt;script&gt;", report_html)
+        self.assertNotIn('href="javascript:', report_html)
+        self.assertNotIn("<img", report_html)
+
+    def test_html_has_separate_copyable_sections_before_evidence(self):
+        report = collect(self.plan, self.root)
+        report_html = render_html(report)
+        self.assertLess(report_html.index("<h2>Technical Commentary</h2>"),
+                        report_html.index("<h2>Remediation</h2>"))
+        self.assertLess(report_html.index("<h2>Remediation</h2>"),
+                        report_html.index("<h2>Evidence and coverage</h2>"))
+        for key, expected in (("commentary", commentary(report)), ("remediation", remediation())):
+            with self.subTest(section=key):
+                self.assertIn(f'data-copy="{key}"', report_html)
+                match = re.search(rf'<textarea id="{key}"[^>]*>(.*?)</textarea>', report_html, re.DOTALL)
+                self.assertIsNotNone(match)
+                self.assertEqual(html.unescape(match.group(1)), expected)
+        self.assertIn('data-copy="all"', report_html)
+        self.assertEqual(report_html.count("<table>"), 1)
+        self.assertNotIn("Review and tailor this draft before including it in a report.", report_html)
+        self.assertIn("<h3>References</h3>", report_html)
+        self.assertIn('href="https://nmap.org/book/man-port-scanning-basics.html"', report_html)
 
     def test_csacyber_cli_exports_xml_and_requires_hostname(self):
         output = self.root / "out"

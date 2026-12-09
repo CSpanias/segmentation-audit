@@ -5,7 +5,11 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from html import escape
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
+
+import markdown
+from markdown.extensions import Extension
+from markdown.treeprocessors import Treeprocessor
 
 from segmentation_audit.plan import AuditError, fingerprint
 
@@ -89,15 +93,10 @@ def _markdown_cell(value):
     return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
-def narrative(report):
+def commentary(report):
     completed = any(row["run"] and row["run"].get("status") == "complete" for row in report["cases"])
     attempted = any(row["run"] for row in report["cases"])
-    lines = [
-        "## SC-1874 - Network Segregation Review",
-        "",
-        "### Commentary",
-        "",
-    ]
+    lines = []
     if completed:
         lines.append(
             "Network segregation was assessed through sampled connectivity testing from the "
@@ -167,10 +166,11 @@ def narrative(report):
             lines.append(f"  Error: {run['error']}")
     if not attempted:
         lines.append("No test evidence is available.")
-    lines.extend([
-        "",
-        "### Remediation",
-        "",
+    return "\n".join(lines)
+
+
+def remediation():
+    return "\n".join([
         "Review the observations against the agreed segmentation policy and business "
         "requirements. In particular:",
         "",
@@ -190,7 +190,42 @@ def narrative(report):
         "(https://cheatsheetseries.owasp.org/cheatsheets/Network_Segmentation_Cheat_Sheet.html)",
         "- [Nmap Port Scanning Basics](https://nmap.org/book/man-port-scanning-basics.html)",
     ])
-    return "\n".join(lines)
+
+
+def narrative(report):
+    return (
+        "## SC-1874 - Network Segregation Review\n\n"
+        f"### Commentary\n\n{commentary(report)}\n\n"
+        f"### Remediation\n\n{remediation()}"
+    )
+
+
+class SafeLinks(Treeprocessor):
+    def run(self, root):
+        for element in root.iter():
+            if element.tag == "a":
+                try:
+                    url = urlsplit(element.get("href", ""))
+                    valid = url.scheme.lower() in {"http", "https"} and bool(url.netloc)
+                except ValueError:
+                    valid = False
+                if not valid:
+                    element.attrib.pop("href", None)
+            elif element.tag == "img":
+                element.tag = "span"
+                element.text = element.get("alt", "")
+                element.attrib.clear()
+
+
+class SafeLinksExtension(Extension):
+    def extendMarkdown(self, md):
+        md.treeprocessors.register(SafeLinks(md), "safe_links", 0)
+
+
+def render_markdown(text):
+    return markdown.markdown(
+        escape(text, quote=False), extensions=["tables", SafeLinksExtension()]
+    )
 
 
 def render_html(report):
@@ -203,15 +238,9 @@ def render_html(report):
             "Inconclusive", "Incomplete", "Not tested",
         )
     )
-    rows = []
     details = []
     for row in report["cases"]:
         case, run = row["case"], row["run"]
-        cells = (
-            case["id"], f"{case['source']} ({case['source_network']})",
-            f"{case['destination']} ({case['targets']})", case["expected"], row["outcome"],
-        )
-        rows.append("<tr>" + "".join(f"<td>{escape(value)}</td>" for value in cells) + "</tr>")
         observations = "".join(f"<li>{escape(_observation_text(item))}</li>" for item in row["observations"])
         if run:
             link = quote(row["evidence_directory"] + "/run.json", safe="/")
@@ -243,7 +272,8 @@ def render_html(report):
             f"<p>Notes: {escape(case.get('notes', '') or 'none')}</p>{info}"
             f"<ul>{observations}</ul></details>"
         )
-    markdown = escape(narrative(report))
+    commentary_text = commentary(report)
+    remediation_text = remediation()
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -260,30 +290,72 @@ table {{ border-collapse: collapse; width: 100%; min-width: 800px; }} th, td {{ 
 details {{ border-top: 1px solid #dce3ed; padding: .75rem 0; }} summary {{ cursor: pointer; font-weight: 650; }}
 textarea {{ width: 100%; box-sizing: border-box; min-height: 14rem; padding: .6rem; }}
 button {{ padding: .45rem .7rem; border: 1px solid #9aa8bb; border-radius: .35rem; background: #f3f6fa; cursor: pointer; }}
+button:disabled {{ cursor: wait; opacity: .7; }}
+.copy-controls {{ display: flex; align-items: center; gap: .75rem; margin: .75rem 0; }}
+.copy-status {{ color: #53647b; font-size: .9rem; }}
+.copy-buffer {{ position: fixed; left: -9999px; top: 0; }}
+.edit-markdown {{ margin-top: 1rem; }}
 footer {{ color: #53647b; margin: 2rem 0; font-size: .9rem; }}
 </style></head><body>
 <header><h1>Segmentation Audit Report</h1><p>{escape(report['engagement'])}</p></header>
 <main><div class="cards">{cards}</div>
-<section><h2>SC-1874 - Network Segregation Review</h2><p>This review entry is included for every assessment. Observations require tester review and are not automatically confirmed vulnerabilities.</p>
-<h3>Assessment matrix</h3><div class="table-container"><table>
-<thead><tr><th>Case</th><th>Source</th><th>Destination</th><th>Expected</th><th>Observed</th></tr></thead>
-<tbody>{''.join(rows)}</tbody></table></div></section>
+<div class="copy-controls"><button type="button" class="copy" data-copy="all">Copy All Markdown</button>
+<span class="copy-status" role="status" aria-live="polite"></span></div>
+<section><h2>Technical Commentary</h2>
+<p><strong>SC-1874 - Network Segregation Review</strong></p>
+<div class="copy-controls"><button type="button" class="copy" data-copy="commentary"
+aria-label="Copy technical commentary Markdown">Copy Markdown</button>
+<span class="copy-status" role="status" aria-live="polite"></span></div>
+<div class="table-container">{render_markdown(commentary_text)}</div>
+<details class="edit-markdown"><summary>Edit commentary Markdown before copying</summary>
+<p>Edits are copied but do not update the preview above.</p>
+<textarea id="commentary" aria-label="Edit commentary Markdown">{escape(commentary_text)}</textarea></details></section>
+<section><h2>Remediation</h2>
+<div class="copy-controls"><button type="button" class="copy" data-copy="remediation"
+aria-label="Copy remediation Markdown">Copy Markdown</button>
+<span class="copy-status" role="status" aria-live="polite"></span></div>
+{render_markdown(remediation_text)}
+<details class="edit-markdown"><summary>Edit remediation Markdown before copying</summary>
+<p>Edits are copied but do not update the preview above.</p>
+<textarea id="remediation" aria-label="Edit remediation Markdown">{escape(remediation_text)}</textarea></details></section>
 <section><h2>Evidence and coverage</h2>{''.join(details)}</section>
-<section><h2>Draft technical commentary</h2>
-<p>Review and edit this draft before including it in a report.</p>
-<button type="button" id="copy">Copy Markdown</button> <span id="copy-status" role="status"></span>
-<p><textarea id="draft" aria-label="Draft technical commentary">{markdown}</textarea></p></section>
 <footer>Generated by Segmentation Audit. This report works offline and loads no external resources.</footer>
 </main><script>
-document.getElementById("copy").addEventListener("click", async () => {{
-  const draft = document.getElementById("draft");
-  const status = document.getElementById("copy-status");
-  try {{
-    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(draft.value);
-    else {{ draft.focus(); draft.select(); if (!document.execCommand("copy")) throw new Error("Copy failed"); }}
-    status.textContent = "Copied Markdown to clipboard.";
-  }} catch (error) {{ status.textContent = "Copy failed. Select and copy the text manually."; }}
-}});
+async function copyMarkdown(text) {{
+  if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {{
+    await navigator.clipboard.writeText(text);
+    return;
+  }}
+  const buffer = document.createElement("textarea");
+  buffer.value = text;
+  buffer.className = "copy-buffer";
+  document.body.append(buffer);
+  buffer.select();
+  let copied;
+  try {{ copied = document.execCommand("copy"); }} finally {{ buffer.remove(); }}
+  if (!copied) throw new Error("Clipboard access is unavailable.");
+}}
+for (const button of document.querySelectorAll(".copy")) {{
+  button.addEventListener("click", async () => {{
+    const status = button.nextElementSibling;
+    const commentary = document.getElementById("commentary").value;
+    const remediation = document.getElementById("remediation").value;
+    const text = button.dataset.copy === "all"
+      ? "## SC-1874 - Network Segregation Review\\n\\n### Commentary\\n\\n" + commentary
+        + "\\n\\n### Remediation\\n\\n" + remediation
+      : button.dataset.copy === "commentary" ? commentary : remediation;
+    button.disabled = true;
+    status.textContent = "Copying...";
+    try {{
+      await copyMarkdown(text);
+      status.textContent = "Copied Markdown to clipboard.";
+    }} catch (error) {{
+      status.textContent = "Copy failed. Open the editing section to select and copy text manually.";
+    }} finally {{
+      button.disabled = false;
+    }}
+  }});
+}}
 </script></body></html>"""
 
 
