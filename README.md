@@ -28,9 +28,8 @@ checks may require elevated privileges.
    ```
 
    Enter named IPv4 networks, then select the source, destination and
-   expected access for each directed case. Choose ICMP, TCP and/or UDP;
-   the suggested port lists can be changed. Case IDs are generated for you:
-   `site1-data` to `pos` becomes `site1-data-to-pos`.
+   expected access by number for each directed case. Choose ICMP, TCP and/or UDP;
+   the suggested port lists can be changed.
 
 2. **Review the matrix:**
 
@@ -41,11 +40,12 @@ checks may require elevated privileges.
 3. **Move the Kali VM to the source network and run each case:**
 
    ```bash
-   segmentation-audit run --case site1-data-to-pos
+   segmentation-audit run --case 1
    ```
 
    The tool verifies the source IP and route, shows the Nmap commands and
-   asks for confirmation. Repeat from the other source networks.
+   asks for confirmation. Use the ID shown in the matrix and repeat from
+   the other source networks.
 
 4. **Generate the report:**
 

@@ -13,10 +13,10 @@ segmentation-audit init
 ```
 
 Enter names and exact IPv4 addresses or CIDRs for the networks involved.
-Then create directed cases by selecting a source, a destination and the
-expected access: `isolated`, `allowed` or `unknown`. The tool generates a
-case ID for each pair. For example, `site1-data` to `pos` becomes
-`site1-data-to-pos`.
+Then create directed cases by selecting the numbered source and destination
+networks and the expected access: `isolated`, `allowed` or `unknown`.
+The tool generates a case name for each pair. For example, `site1-data` to
+`pos` becomes `site1-data-to-pos`.
 
 For each case, choose ICMP, TCP and/or UDP. TCP suggests ports
 `22,80,443,445,1433,3389,8080,8443`; optional UDP suggests `53,123,161`.
@@ -47,12 +47,16 @@ an authorised scope.
 
 ## 3. Run the cases
 
-Move the Kali VM to the relevant source network, then run a case using the ID
-shown in the matrix:
+Move the Kali VM to the relevant source network, then run a case using its
+number from the matrix:
 
 ```bash
-segmentation-audit run --case site1-data-to-pos
+segmentation-audit run --case 1
 ```
+
+You can also use the case name with `--case`, as in earlier versions. Case
+numbers are assigned from the current plan and can change when cases are
+edited or reordered, so review the matrix before each run.
 
 The tool checks the route to each non-excluded target and verifies that the
 selected source IP belongs to the planned source network. All targets must

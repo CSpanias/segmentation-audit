@@ -18,7 +18,6 @@ from segmentation_audit.plan import (
     validate_case,
     validate_case_id,
     validate_exclusions,
-    validate_expected,
     validate_label,
     validate_ports,
     validate_rate,
@@ -52,6 +51,24 @@ def ask_value(label, parse):
         except AuditError as exc:
             Console(stderr=True).print(Text(f"[-] {exc}", style="red"))
             console.print()
+
+
+def ask_choice(label, choices, validate=None):
+    console.print(Text(label, style="bold cyan"))
+    for number, (name, _) in enumerate(choices, start=1):
+        console.print(Text(f"  {number}. {name}"))
+    console.print()
+    options = {str(number): value for number, (_, value) in enumerate(choices, start=1)}
+
+    def select(value):
+        if value not in options:
+            raise AuditError("Enter a number from the list.")
+        selected = options[value]
+        if validate is not None:
+            validate(selected)
+        return selected
+
+    return ask_value("Select an option", select)
 
 
 def checked(value, validate, *args):
@@ -115,7 +132,7 @@ def parser():
         "plan", nargs="?", default="plan.json", metavar="PLAN_FILE",
         help="JSON assessment plan (default: plan.json)",
     )
-    run.add_argument("--case", required=True, help="Case ID to run")
+    run.add_argument("--case", required=True, help="Case number or case ID to run")
     run.add_argument("--output", default="assessment", help="Evidence directory")
     run.add_argument("--yes", action="store_true", help="Confirm the displayed authorised scan")
     report = sub.add_parser(
@@ -127,8 +144,8 @@ def parser():
         help="JSON assessment plan (default: plan.json)",
     )
     report.add_argument("--output", default="assessment", help="Evidence directory")
-    report.add_argument("--csacyber", action="store_true", help=argparse.SUPPRESS)
-    report.add_argument("--hostname", help=argparse.SUPPRESS)
+    report.add_argument("--csacyber", action="store_true", help="Export SureFormat XML")
+    report.add_argument("--hostname", help="Hostname for SureFormat export")
     return root
 
 
@@ -165,27 +182,23 @@ def create_plan(path):
         while True:
             section("New Directed Test")
             table = Table()
+            table.add_column("ID", style="cyan")
             table.add_column("Network", style="cyan")
             table.add_column("IPv4 address / CIDR")
-            for name, cidr in networks.values():
-                table.add_row(name, cidr)
+            network_choices = [(name, (name, cidr)) for name, cidr in networks.values()]
+            for number, (name, (_, cidr)) in enumerate(network_choices, start=1):
+                table.add_row(str(number), name, cidr)
             console.print(table)
             console.print()
 
-            def select_network(value):
-                selected = networks.get(value.casefold())
-                if selected is None:
-                    raise AuditError("Enter a network name from the list.")
-                return selected
+            source, source_network = ask_choice("Source network", network_choices)
 
-            source, source_network = ask_value("Source network name", select_network)
-
-            def select_destination(value):
-                selected = select_network(value)
+            def validate_destination(selected):
                 validate_targets(selected[1], selected[0])
-                return selected
 
-            destination, targets = ask_value("Destination network name", select_destination)
+            destination, targets = ask_choice(
+                "Destination network", network_choices, validate_destination
+            )
             base_id = re.sub(r"[^a-z0-9]+", "-", f"{source}-to-{destination}".lower()).strip("-")
             base_id = base_id or "case"
             case_id = base_id
@@ -209,9 +222,9 @@ def create_plan(path):
             exclusions = ask_value(
                 "Destination addresses to exclude, comma-separated (optional)", parse_exclusions
             )
-            expected = ask_value(
-                "Expected access (isolated/allowed/unknown)",
-                lambda value: checked(value.lower(), validate_expected, case_id),
+            expected = ask_choice(
+                "Expected access",
+                [("Isolated", "isolated"), ("Allowed", "allowed"), ("Unknown", "unknown")],
             )
             while True:
                 section("Checks")
@@ -263,12 +276,25 @@ def create_plan(path):
     console.print(Text(f"[+] Plan saved: {path}", style="green"))
 
 
-def show_plan(plan):
+def numbered_cases(plan):
+    # Avoid ambiguity with existing plans whose case IDs are numeric.
+    existing_ids = {case["id"] for case in plan["cases"]}
+    number = 1
+    for case in plan["cases"]:
+        while str(number) in existing_ids:
+            number += 1
+        yield str(number), case
+        number += 1
+
+
+def show_plan(plan, selected_id=None):
     console.print(Text("\n[Assessment Matrix]\n", style="bold cyan"))
     table = Table()
-    for name in ("Case", "Source", "Destination", "Expected", "Checks"):
-        table.add_column(name, style="cyan" if name == "Case" else None, overflow="fold")
-    for case in plan["cases"]:
+    for name in ("ID", "Case", "Source", "Destination", "Expected", "Checks"):
+        table.add_column(name, style="cyan" if name in {"ID", "Case"} else None, overflow="fold")
+    for number, case in numbered_cases(plan):
+        if selected_id is not None and case["id"] != selected_id:
+            continue
         checks = []
         if case["icmp"]:
             checks.append("ICMP")
@@ -277,7 +303,7 @@ def show_plan(plan):
         if case.get("udp_ports"):
             checks.append("UDP " + ",".join(map(str, case["udp_ports"])))
         table.add_row(
-            case["id"], f"{case['source']}\n{case['source_network']}",
+            number, case["id"], f"{case['source']}\n{case['source_network']}",
             f"{case['destination']}\n{case['targets']}", case["expected"], "; ".join(checks),
         )
     console.print(table)
@@ -316,13 +342,14 @@ def main(argv=None):
                     "[!] Existing report.xml was not updated and may be stale.", style="yellow"
                 ))
         else:
-            case = next((item for item in plan["cases"] if item["id"] == args.case), None)
+            case = next((item for number, item in numbered_cases(plan)
+                         if args.case in (number, item["id"])), None)
             if case is None:
                 raise AuditError(f"Unknown case ID: {args.case}")
             console.print(Text("[*] Checking the route to every non-excluded target...", style="cyan"))
             source, interface = verify_routes(case)
             planned = commands(case, source, interface)
-            show_plan({"engagement": plan["engagement"], "cases": [case]})
+            show_plan(plan, selected_id=case["id"])
             console.print(Text(f"\nSource IP: {source}; interface: {interface}"))
             console.print(Text(f"Exclusions: {', '.join(case['exclude']) or 'none'}"))
             console.print(Text(f"Notes: {case.get('notes', '') or 'none'}"))
