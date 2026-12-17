@@ -49,9 +49,10 @@ checks may require elevated privileges.
    asks for confirmation. Use the ID shown in the matrix and repeat from
    the other source networks.
 
-   Each run updates `assessment/report.html`, JSON and draft commentary.
-   Raw evidence is saved alongside them. Protect these files as client data.
-   Add `--csacyber --hostname HOSTNAME` to export SureFormat XML.
+   Each run updates `assessment/report.html` and `assessment/report.json`.
+   Add `--csacyber --hostname HOSTNAME` to produce HTML and SureFormat XML
+   instead of report JSON. Commentary is available in the HTML report. Raw
+   evidence is saved alongside the reports. Protect these files as client data.
 
 Commands use `plan.json` and the `assessment` directory by default. Provide a
 different plan filename or `--output` directory if needed.

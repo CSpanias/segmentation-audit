@@ -5,6 +5,7 @@ import socket
 import tempfile
 import threading
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from segmentation_audit.cli import main
@@ -37,11 +38,14 @@ class KaliIntegrationTests(unittest.TestCase):
             self.assertEqual(main(["run", str(plan_path), "--case", "local", "--output",
                                    output, "--yes", "--csacyber", "--hostname", "test.example"]), 0)
             self.assertTrue((Path(output) / "report.xml").exists())
-            report = json.loads((Path(output) / "report.json").read_text(encoding="utf-8"))
-            row = report["cases"][0]
-            self.assertEqual(row["outcome"], "Connectivity observed")
-            self.assertIn(str(port), [item.get("port") for item in row["observations"]])
-            self.assertEqual([check["kind"] for check in row["run"]["checks"]], ["icmp", "tcp"])
+            self.assertFalse((Path(output) / "report.json").exists())
+            text = ET.parse(Path(output) / "report.xml").findtext(".//information")
+            self.assertIn("Connectivity observed", text)
+            run = json.loads(next((Path(output) / "runs").glob("*/run.json")).read_text(encoding="utf-8"))
+            self.assertIn(str(port), [
+                item.get("port") for check in run["checks"] for item in check["observations"]
+            ])
+            self.assertEqual([check["kind"] for check in run["checks"]], ["icmp", "tcp"])
 
     @unittest.skipUnless(
         os.environ.get("SEGMENTATION_AUDIT_UDP_INTEGRATION") == "1",

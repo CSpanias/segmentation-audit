@@ -70,12 +70,12 @@ use the same source IP and interface. It shows the Nmap commands and requires
 `SCAN` before running them. Routes are checked again before each command, but
 can change during a scan.
 
-Each run updates `assessment/report.html` and the JSON and Markdown reports,
+Each run updates `assessment/report.html` and `assessment/report.json`,
 including any incomplete evidence if a scan fails or is interrupted. Open
-the HTML file locally. Add `--csacyber --hostname HOSTNAME` to the run command
-to also generate SureFormat XML; include these options on subsequent runs to
-keep that XML up to date. The directory also contains raw Nmap evidence. Keep
-these files secure.
+the HTML file locally to view and copy the commentary and remediation.
+Add `--csacyber --hostname HOSTNAME` to the run command to generate HTML and
+SureFormat XML instead of report JSON. The plan and raw run evidence still
+use JSON. The directory also contains raw Nmap evidence. Keep these files secure.
 
 Move the VM and repeat for the other cases. If a case cannot be tested, leave
 it untested rather than assuming a result.

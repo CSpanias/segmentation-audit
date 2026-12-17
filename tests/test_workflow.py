@@ -213,7 +213,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(xml.find(".//item").get("hostname"), "network.example")
         findings = xml.findall(".//vulnerability")
         self.assertEqual([finding.get("id") for finding in findings], ["SC-1874"])
-        draft = (self.root / "commentary.md").read_text(encoding="utf-8").strip()
+        draft = narrative(report)
         self.assertEqual(findings[0].findtext("information"), draft)
         self.assertIn("| Data (192.0.2.0/24) | POS (198.51.100.0/30) | Isolated | "
                       "Connectivity observed |", draft)
@@ -325,7 +325,9 @@ class WorkflowTests(unittest.TestCase):
                                        "--output", str(output), "--yes", "--csacyber",
                                        "--hostname", "test.example"]), 0)
         self.assertEqual(ET.parse(output / "report.xml").find(".//vulnerability").get("id"), "SC-1874")
-        self.assertTrue((output / "report.json").exists())
+        self.assertTrue((output / "report.html").exists())
+        self.assertFalse((output / "report.json").exists())
+        self.assertFalse((output / "commentary.md").exists())
         help_text = cli.parser()._subparsers._group_actions[0].choices["run"].format_help()
         self.assertIn("--csacyber", help_text)
         self.assertIn("--hostname", help_text)
@@ -349,7 +351,8 @@ class WorkflowTests(unittest.TestCase):
         report = json.loads((output / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["cases"][0]["outcome"], "Connectivity observed")
         self.assertTrue((output / "report.html").exists())
-        self.assertTrue((output / "commentary.md").exists())
+        self.assertFalse((output / "commentary.md").exists())
+        self.assertFalse((output / "report.xml").exists())
 
         failure = SimpleNamespace(returncode=1, stdout="", stderr="insufficient privileges")
         with patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")), \
@@ -360,6 +363,22 @@ class WorkflowTests(unittest.TestCase):
         report = json.loads((output / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["cases"][0]["outcome"], "Incomplete")
         self.assertIn("Nmap icmp failed", report["cases"][0]["run"]["error"])
+
+    def test_existing_unselected_report_files_are_preserved_and_flagged(self):
+        for hostname, unused in (("test.example", "report.json"), (None, "report.xml")):
+            output = self.root / ("xml" if hostname else "json")
+            output.mkdir()
+            for name in ("report.json", "report.xml", "commentary.md"):
+                (output / name).write_text("previous report", encoding="utf-8")
+            text = io.StringIO()
+            with self.subTest(hostname=hostname), \
+                 patch("segmentation_audit.cli.console", Console(file=text)):
+                cli.generate_report(self.plan, output, hostname)
+                self.assertEqual((output / unused).read_text(encoding="utf-8"), "previous report")
+                self.assertEqual((output / "commentary.md").read_text(encoding="utf-8"),
+                                 "previous report")
+                self.assertIn(f"Existing {unused} was not updated", text.getvalue())
+                self.assertIn("Existing commentary.md was not updated", text.getvalue())
 
     def test_report_failure_is_not_reported_as_success(self):
         with patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")), \

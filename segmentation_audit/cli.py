@@ -132,7 +132,7 @@ def parser():
     run.add_argument("--case", required=True, help="Case number or case ID to run")
     run.add_argument("--output", default="assessment", help="Evidence directory")
     run.add_argument("--yes", action="store_true", help="Skip SCAN confirmation for authorised automation")
-    run.add_argument("--csacyber", action="store_true", help="Export SureFormat XML")
+    run.add_argument("--csacyber", action="store_true", help="Export SureFormat XML instead of report JSON")
     run.add_argument("--hostname", help="Hostname for SureFormat export")
     return root
 
@@ -310,13 +310,16 @@ def show_plan(plan, selected_id=None):
 def generate_report(plan, output, hostname):
     report = write_report(plan, output, hostname)
     console.print(Text(f"[+] Report generated: {output}/report.html", style="green"))
-    console.print(Text(f"    Cases: {len(report['cases'])}; JSON and Markdown also saved."))
+    console.print(Text(f"    Cases: {len(report['cases'])}"))
     if hostname:
         console.print(Text(f"    SureFormat XML: {output}/report.xml"))
-    elif (Path(output) / "report.xml").exists():
-        console.print(Text(
-            "[!] Existing report.xml was not updated and may be stale.", style="yellow"
-        ))
+        unused = "report.json"
+    else:
+        console.print(Text(f"    JSON: {output}/report.json"))
+        unused = "report.xml"
+    for name in (unused, "commentary.md"):
+        if (Path(output) / name).exists():
+            console.print(Text(f"[!] Existing {name} was not updated and may be stale.", style="yellow"))
 
 
 def main(argv=None):

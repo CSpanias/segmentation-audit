@@ -376,11 +376,11 @@ def write_report(plan, output, hostname=None):
     root = Path(output)
     report = collect(plan, root)
     root.mkdir(parents=True, exist_ok=True)
-    (root / "report.json").write_text(
-        json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
     (root / "report.html").write_text(render_html(report), encoding="utf-8")
-    (root / "commentary.md").write_text(narrative(report) + "\n", encoding="utf-8")
     if hostname is not None:
         write_sureformat(report, root / "report.xml", hostname)
+    else:
+        (root / "report.json").write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
     return report
