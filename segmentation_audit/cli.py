@@ -131,7 +131,6 @@ def parser():
     )
     run.add_argument("--case", required=True, help="Case number or case ID to run")
     run.add_argument("--output", default="assessment", help="Evidence directory")
-    run.add_argument("--yes", action="store_true", help="Skip SCAN confirmation for authorised automation")
     run.add_argument("--csacyber", action="store_true", help="Export SureFormat XML instead of report JSON")
     run.add_argument("--hostname", help="Hostname for SureFormat export")
     return root
@@ -364,15 +363,6 @@ def main(argv=None):
                 "Only proceed if these targets, protocols, ports and rate are authorised.",
                 style="yellow",
             ))
-            if not args.yes:
-                if not sys.stdin.isatty():
-                    raise AuditError("Confirmation requires a terminal, or explicitly pass --yes.")
-                try:
-                    answer = prompt("Type SCAN to continue")
-                except EOFError as exc:
-                    raise AuditError("Scan confirmation was not provided.") from exc
-                if answer != "SCAN":
-                    raise AuditError("Scan cancelled; no checks were run.")
             console.print(Text("[*] Running checks. Nmap output is saved as evidence.", style="cyan"))
             try:
                 directory, result = execute(

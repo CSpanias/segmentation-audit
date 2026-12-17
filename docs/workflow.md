@@ -67,8 +67,8 @@ edited or reordered, so review the matrix before each run.
 The tool checks the route to each non-excluded target and verifies that the
 selected source IP belongs to the planned source network. All targets must
 use the same source IP and interface. It shows the Nmap commands and requires
-`SCAN` before running them. Routes are checked again before each command, but
-can change during a scan.
+before running them. Routes are checked again before each command, but can
+change during a scan.
 
 Each run updates `assessment/report.html` and `assessment/report.json`,
 including any incomplete evidence if a scan fails or is interrupted. Open

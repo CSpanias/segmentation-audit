@@ -423,13 +423,13 @@ class WorkflowTests(unittest.TestCase):
         output = self.root / "out"
         with patch("sys.stdin.isatty", return_value=False):
             self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "1",
-                                       "--output", str(output), "--csacyber", "--yes"]), 1)
+                                       "--output", str(output), "--csacyber"]), 1)
         self.assertFalse(output.exists())
         with patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")), \
              patch("segmentation_audit.cli.commands", return_value=[]), \
              patch("segmentation_audit.cli.execute", return_value=(self.root, {"checks": []})):
             self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "1",
-                                       "--output", str(output), "--yes", "--csacyber",
+                                       "--output", str(output), "--csacyber",
                                        "--hostname", "test.example"]), 0)
         self.assertEqual(ET.parse(output / "report.xml").find(".//vulnerability").get("id"), "SC-1874")
         self.assertTrue((output / "report.html").exists())
@@ -449,7 +449,7 @@ class WorkflowTests(unittest.TestCase):
             )
             return SimpleNamespace(returncode=0, stdout="evidence", stderr="")
 
-        args = ["run", str(self.plan_path), "--case", "1", "--output", str(output), "--yes"]
+        args = ["run", str(self.plan_path), "--case", "1", "--output", str(output)]
         with patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")), \
              patch("segmentation_audit.scan.shutil.which", return_value="nmap"), \
              patch("segmentation_audit.scan.verify_routes", return_value=("192.0.2.8", "eth0")), \
@@ -492,7 +492,7 @@ class WorkflowTests(unittest.TestCase):
              patch("segmentation_audit.cli.commands", return_value=[]), \
              patch("segmentation_audit.cli.execute", return_value=(self.root, {"checks": []})), \
              patch("segmentation_audit.cli.write_report", side_effect=OSError("disk full")):
-            self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "1", "--yes"]), 1)
+            self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "1"]), 1)
 
     def test_interrupted_run_updates_report(self):
         output = self.root / "out"
@@ -501,7 +501,7 @@ class WorkflowTests(unittest.TestCase):
              patch("segmentation_audit.scan.verify_routes", return_value=("192.0.2.8", "eth0")), \
              patch("segmentation_audit.scan.subprocess.run", side_effect=KeyboardInterrupt):
             self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "1",
-                                       "--output", str(output), "--yes"]), 130)
+                                       "--output", str(output)]), 130)
         report = json.loads((output / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["cases"][0]["outcome"], "Incomplete")
 
@@ -614,8 +614,6 @@ class WorkflowTests(unittest.TestCase):
                 help_text = parser._subparsers._group_actions[0].choices[command].format_help()
                 self.assertIn("PLAN_FILE", help_text)
                 self.assertIn("plan.json", help_text)
-                if command == "run":
-                    self.assertIn("Skip SCAN confirmation", help_text)
 
     def test_run_selects_numbered_case_and_displays_original_number(self):
         second = {**self.case, "id": "second", "destination": "Second"}
@@ -629,15 +627,15 @@ class WorkflowTests(unittest.TestCase):
                  patch("segmentation_audit.cli.commands", return_value=[]), \
                  patch("segmentation_audit.cli.execute", return_value=(self.root, {"checks": []})):
                 self.assertEqual(cli.main(["run", str(self.plan_path), "--case", selection,
-                                           "--output", str(self.root), "--yes"]), 0)
+                                            "--output", str(self.root)]), 0)
                 self.assertEqual(route.call_args.args[0]["id"], "second")
                 self.assertRegex(output.getvalue(), r"│ 2\s+│ Data")
                 self.assertIn("Case 2 (second): ICMP; TCP 443", output.getvalue())
                 self.assertNotRegex(output.getvalue(), r"\n[ \t]*\n[ \t]*\n")
         with patch("segmentation_audit.cli.verify_routes") as route:
-            self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "0", "--yes"]), 1)
+            self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "0"]), 1)
             route.assert_not_called()
-            self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "3", "--yes"]), 1)
+            self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "3"]), 1)
             route.assert_not_called()
 
     def test_case_numbers_do_not_collide_with_legacy_numeric_case_ids(self):
@@ -656,7 +654,7 @@ class WorkflowTests(unittest.TestCase):
                  patch("segmentation_audit.cli.commands", return_value=[]), \
                  patch("segmentation_audit.cli.execute", return_value=(self.root, {"checks": []})):
                 self.assertEqual(cli.main(["run", str(self.plan_path), "--case", selection,
-                                           "--output", str(self.root), "--yes"]), 0)
+                                            "--output", str(self.root)]), 0)
                 self.assertEqual(route.call_args.args[0]["id"], expected)
 
     def test_matrix_keeps_typical_cases_on_one_line_and_shows_full_checks(self):
