@@ -6,10 +6,12 @@ source, targets and checks:
 - **Connectivity observed:** an ICMP echo reply or an open TCP or UDP port.
 - **TCP or UDP response observed:** a closed port was reported. An
   intermediate device may have sent the response.
-- **No connectivity observed:** the selected checks completed without an
-  echo reply or an observed open or closed port.
-- **Inconclusive:** the result does not establish connectivity or isolation,
-  for example a UDP `open|filtered` result.
+- **Restricted:** no open or echo response was observed, and no TCP or UDP
+  closed-port response established a bidirectional network response. `filtered`
+  and UDP `open|filtered` states are noted as limitations; they do not prove
+  the path is isolated.
+- **Inconclusive:** an unusual host-up or response state does not establish
+  connectivity or isolation, for example a localhost-style ICMP response.
 - **Incomplete or not tested:** the case did not complete or has not been run.
 
 A lack of response is not proof of isolation. The destination may be offline,

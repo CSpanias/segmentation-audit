@@ -111,14 +111,14 @@ class WorkflowTests(unittest.TestCase):
         plan = {"engagement": self.plan["engagement"], "cases": [case]}
         report = write_report(plan, self.root, "network.example")
         row = report["cases"][0]
-        self.assertEqual(row["outcome"], "Inconclusive")
+        self.assertEqual(row["outcome"], "Restricted")
         self.assertEqual([item["state"] for item in row["observations"]],
                          ["open|filtered", "open|filtered"])
         self.assertEqual(row["observations"][1]["protocol"], "udp")
         html = (self.root / "report.html").read_text(encoding="utf-8")
         self.assertIn("udp.xml</a>", html)
         self.assertIn("UDP ports: 53, 123, 161", html)
-        self.assertIn("UDP open|filtered results are inconclusive",
+        self.assertIn("open|filtered",
                       ET.parse(self.root / "report.xml").findtext(".//information"))
 
     def test_udp_only_and_legacy_plans_validate(self):
@@ -136,8 +136,8 @@ class WorkflowTests(unittest.TestCase):
         for state, outcome in (
             ("open", "Connectivity observed"),
             ("closed", "UDP response observed"),
-            ("filtered", "Inconclusive"),
-            ("open|filtered", "Inconclusive"),
+            ("filtered", "Restricted"),
+            ("open|filtered", "Restricted"),
         ):
             xml = (
                 '<nmaprun><host><address addr="198.51.100.1" addrtype="ipv4"/><ports>'
@@ -161,7 +161,8 @@ class WorkflowTests(unittest.TestCase):
     def test_nmap_status_is_not_a_response_and_closed_aggregation_is_recorded(self):
         xml = self.root / "scan.xml"
         xml.write_text(NO_RESPONSE_XML, encoding="utf-8")
-        self.assertEqual(parse_nmap(xml, "tcp"), [])
+        observations = parse_nmap(xml, "tcp")
+        self.assertEqual([item["state"] for item in observations], ["filtered"])
         xml.write_text(TCP_XML, encoding="utf-8")
         observations = parse_nmap(xml, "tcp")
         self.assertEqual([item["state"] for item in observations], ["open", "closed"])
@@ -307,7 +308,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("| 198.51.100.2 | TCP closed: 8 ports (aggregated) |", text)
         self.assertIn("Plan notes provided by the tester, not verified by the tool:", text)
         self.assertIn("A temporary exception was reported.", text)
-        self.assertIn("UDP open|filtered results are inconclusive", text)
+        self.assertIn("open|filtered", text)
         self.assertNotIn("198.51.100.255", text)
         self.assertLess(len(text), 4000)
         self.assertEqual(len(report["cases"][0]["observations"]), len(observations))
@@ -324,8 +325,8 @@ class WorkflowTests(unittest.TestCase):
         echo = {"host": "198.51.100.1", "protocol": "icmp", "state": "echo-reply"}
         for case, status, observations in (
             (cases[0], "complete", []),
-            (cases[1], "complete", [{"host": "198.51.100.1", "protocol": "udp",
-                                     "state": "open|filtered", "port": "53", "reason": "no-response"}]),
+            (cases[1], "complete", [{"host": "127.0.0.1", "protocol": "icmp",
+                                     "state": "unverified", "reason": "localhost-response"}]),
             (cases[2], "complete", [echo]),
             (cases[3], "incomplete", [echo]),
         ):
@@ -344,8 +345,8 @@ class WorkflowTests(unittest.TestCase):
         inconclusive, remaining = remaining.split("#### Data to POS", 1)
         allowed, remaining = remaining.split("#### Data to POS", 1)
         incomplete, untested = remaining.split("#### Data to POS", 1)
-        self.assertIn("No connectivity was observed", restricted)
-        self.assertIn("does not confirm that segmentation controls blocked", restricted)
+        self.assertIn("No connectivity was evidenced", restricted)
+        self.assertIn("does not prove that segmentation controls blocked", restricted)
         self.assertIn("available results were inconclusive", inconclusive)
         self.assertIn("could not be distinguished as open or blocked", inconclusive)
         self.assertIn("whether the selected services were accessible", inconclusive)

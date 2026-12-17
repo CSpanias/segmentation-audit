@@ -109,7 +109,7 @@ def parse_nmap(path, kind):
         else:
             for port in host.findall("./ports/port"):
                 state = port.find("state")
-                interesting = {"open", "closed"} if kind == "tcp" else {
+                interesting = {"open", "closed", "filtered"} if kind == "tcp" else {
                     "open", "closed", "filtered", "open|filtered",
                 }
                 if state is not None and state.get("state") in interesting:

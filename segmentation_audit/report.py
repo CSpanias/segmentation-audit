@@ -58,10 +58,10 @@ def collect(plan, output):
             outcome = "TCP response observed"
         elif any(item["state"] == "closed" and item["protocol"] == "udp" for item in observations):
             outcome = "UDP response observed"
-        elif observations or case.get("udp_ports"):
+        elif any(item["state"] == "unverified" for item in observations):
             outcome = "Inconclusive"
         else:
-            outcome = "No connectivity observed"
+            outcome = "Restricted"
         rows.append({
             "case": case,
             "outcome": outcome,
@@ -244,6 +244,23 @@ def commentary(report):
                 "Accordingly, these observations do not establish whether the selected services "
                 "were accessible or whether the path was isolated."
             )
+        elif row["outcome"] == "Restricted":
+            lines.append(
+                "No connectivity was evidenced from the selected testing position. "
+                "This result is consistent with the path being restricted, but it does not prove "
+                "that segmentation controls blocked the traffic."
+            )
+            limitation_states = {
+                (item["protocol"], item["state"])
+                for item in row["observations"]
+                if item["state"] in {"filtered", "open|filtered"}
+            }
+            if limitation_states:
+                lines.append(
+                    "The Nmap results included `filtered` or `open|filtered` states. These can "
+                    "reflect a filtering device or a silent/non-responsive service and are not "
+                    "evidence of an accessible service."
+                )
         else:
             lines.append(
                 "No connectivity was observed during the selected checks. This is consistent "
@@ -272,8 +289,8 @@ def commentary(report):
         "The assessment is limited to the recorded source hosts, selected targets, protocols, "
         "ports and testing times. Uncompleted and untested paths remain outstanding. "
         "Closed-port responses may originate from an intermediate device, and a lack of "
-        "response does not prove isolation. UDP open|filtered results are inconclusive and "
-        "are not evidence of accessible services.",
+        "response does not prove isolation. Filtered and UDP open|filtered results can reflect "
+        "filtering or unavailable/non-responsive services and are not evidence of accessibility.",
         "",
         "Overall, the observations should be considered alongside the agreed segmentation "
         "requirements, approved exceptions and any corroborating evidence. The tool does not "
@@ -347,7 +364,7 @@ def render_html(report):
         f'<div class="card"><span>{escape(label)}</span><strong>{counts[label]}</strong></div>'
         for label in (
             "Connectivity observed", "TCP response observed", "UDP response observed",
-            "No connectivity observed",
+            "Restricted",
             "Inconclusive", "Incomplete", "Not tested",
         )
     )

@@ -58,5 +58,6 @@ Commands use `plan.json` and the `assessment` directory by default. Provide a
 different plan filename or `--output` directory if needed.
 
 Only test authorised targets, ports and protocols at an agreed rate. A lack
-of response does not prove isolation; UDP `open|filtered` results are
-inconclusive. Review the evidence and report before drawing conclusions.
+of response does not prove isolation. Filtered and UDP `open|filtered`
+results are limitations in the evidence, not proof of an accessible service
+or isolation. Review the evidence and report before drawing conclusions.
