@@ -180,7 +180,11 @@ def commentary(report):
             lines.append(f"- {case_id}: {' '.join(note.splitlines())}")
     for row in report["cases"]:
         case, run = row["case"], row["run"]
-        lines.extend(["", f"#### {_markdown_cell(case['id'])}", ""])
+        lines.extend([
+            "",
+            f"#### {_markdown_cell(case['source'])} to {_markdown_cell(case['destination'])}",
+            "",
+        ])
         expected = {
             "isolated": "restricted",
             "allowed": "allowed",
@@ -234,8 +238,11 @@ def commentary(report):
             )
         elif row["outcome"] == "Inconclusive":
             lines.append(
-                "The available results were inconclusive and did not establish whether the "
-                "selected services were accessible or the path was isolated."
+                "The available results were inconclusive. UDP services that Nmap classified as "
+                "`open|filtered` could not be distinguished as open or blocked, while other "
+                "selected services did not produce a result that established connectivity. "
+                "Accordingly, these observations do not establish whether the selected services "
+                "were accessible or whether the path was isolated."
             )
         else:
             lines.append(
