@@ -27,7 +27,7 @@ Editing a case or changing the engagement name means previous runs no longer
 match it. Incomplete runs and their available evidence remain in the output
 directory. Each run updates HTML and either JSON or SureFormat XML, not the
 previous runs. Existing unselected report files and legacy `commentary.md`
-files are left untouched and may be stale; the tool warns when they exist.
+files are left untouched.
 
 The draft report includes the planned paths, test outcomes, available
 evidence, general remediation guidance and references. Expected access comes

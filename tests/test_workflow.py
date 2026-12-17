@@ -484,8 +484,6 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual((output / unused).read_text(encoding="utf-8"), "previous report")
                 self.assertEqual((output / "commentary.md").read_text(encoding="utf-8"),
                                  "previous report")
-                self.assertIn(f"Existing {unused} was not updated", text.getvalue())
-                self.assertIn("Existing commentary.md was not updated", text.getvalue())
 
     def test_report_failure_is_not_reported_as_success(self):
         with patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")), \

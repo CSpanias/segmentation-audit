@@ -320,13 +320,8 @@ def generate_report(plan, output, hostname):
     console.print(Text(f"    Cases: {len(report['cases'])}"))
     if hostname:
         console.print(Text(f"    SureFormat XML: {output}/report.xml"))
-        unused = "report.json"
     else:
         console.print(Text(f"    JSON: {output}/report.json"))
-        unused = "report.xml"
-    for name in (unused, "commentary.md"):
-        if (Path(output) / name).exists():
-            console.print(Text(f"[!] Existing {name} was not updated and may be stale.", style="yellow"))
 
 
 def main(argv=None):
