@@ -356,7 +356,7 @@ def main(argv=None):
                          if args.case in (number, item["id"])), None)
             if case is None:
                 raise AuditError(f"Unknown case ID: {args.case}")
-            with console.status("Checking route to every non-excluded target..."):
+            with console.status("Checking the route to every non-excluded target..."):
                 source, interface = verify_routes(case)
             planned = commands(case, source, interface)
             console.print()
@@ -367,7 +367,7 @@ def main(argv=None):
             console.print(Text("Commands (run in the evidence directory):", style="bold"))
             for _, command in planned:
                 console.print(Text("  " + shlex.join(command)))
-            console.print(Text("Running checks. Nmap output is saved as evidence.", style="cyan"))
+            console.print()
             labels = {"icmp": "ICMP", "tcp": "TCP", "udp": "UDP"}
             with Progress(
                 SpinnerColumn(),
@@ -386,8 +386,7 @@ def main(argv=None):
                         progress.advance(task)
                     else:
                         progress.update(
-                            task,
-                            description=f"Running {labels.get(kind, kind)} check with Nmap",
+                            task, description=f"Running {labels.get(kind, kind)} check with Nmap"
                         )
 
                 try:
