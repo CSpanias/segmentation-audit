@@ -219,8 +219,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("| Data (192.0.2.0/24) | POS (198.51.100.0/30) | Isolated | "
                       "Connectivity observed |", draft)
         self.assertIn("TCP open: 443", draft)
-        self.assertIn("Testing was attempted from 192.0.2.8", draft)
-        self.assertIn("Destination exclusions: 198.51.100.3", draft)
+        self.assertIn("Connectivity testing was performed from `192.0.2.8`", draft)
+        self.assertIn("Excluded targets: 198.51.100.3", draft)
         self.assertIn("### Remediation", draft)
         self.assertIn("### References", draft)
         changed = copy.deepcopy(self.plan)
@@ -306,6 +306,7 @@ class WorkflowTests(unittest.TestCase):
         text = commentary(report)
         self.assertIn("| 198.51.100.1 | ICMP echo reply; TCP open: 22, 80; UDP open: 161 |", text)
         self.assertIn("| 198.51.100.2 | TCP closed: 8 ports (aggregated) |", text)
+        self.assertIn("Closed-port responses may originate from an intermediate device", text)
         self.assertIn("Plan notes provided by the tester, not verified by the tool:", text)
         self.assertIn("A temporary exception was reported.", text)
         self.assertIn("open|filtered", text)
@@ -345,18 +346,64 @@ class WorkflowTests(unittest.TestCase):
         inconclusive, remaining = remaining.split("#### Data to POS", 1)
         allowed, remaining = remaining.split("#### Data to POS", 1)
         incomplete, untested = remaining.split("#### Data to POS", 1)
-        self.assertIn("No connectivity was evidenced", restricted)
-        self.assertIn("does not prove that segmentation controls blocked", restricted)
+        self.assertIn("did not identify confirmed connectivity", restricted)
+        self.assertIn("consistent with the planned restriction", restricted)
+        self.assertIn("does not independently establish that traffic was blocked", restricted)
         self.assertIn("available results were inconclusive", inconclusive)
-        self.assertIn("could not be distinguished as open or blocked", inconclusive)
+        self.assertIn("did not confirm an ICMP echo reply", inconclusive)
         self.assertIn("whether the selected services were accessible", inconclusive)
-        self.assertNotIn("No connectivity was observed", inconclusive)
-        self.assertIn("as allowed", allowed)
+        self.assertNotIn("did not identify confirmed connectivity", inconclusive)
         self.assertIn("indicating that traffic", allowed)
         self.assertIn("The run was incomplete", incomplete)
         self.assertIn("ICMP echo reply", incomplete)
         self.assertNotIn("selected checks cannot be treated as fully performed", untested)
         self.assertIn("This path was not tested", untested)
+
+    def test_restricted_commentary_uses_sample_format_and_evidence_limitations(self):
+        case = {
+            **self.case, "exclude": [], "udp_ports": [53, 123, 161],
+            "notes": "The client reported a temporary exception.",
+        }
+        run = {"status": "complete", "source_ip": "192.0.2.8"}
+        observations = [
+            {"host": "198.51.100.1", "protocol": "udp", "state": "open|filtered", "port": "53"},
+        ]
+        report = {"cases": [{"case": case, "run": run, "outcome": "Restricted",
+                              "observations": observations}]}
+        text = commentary(report)
+        self.assertTrue(text.startswith(
+            "Representative connectivity testing was undertaken from the assessment host "
+            "(`192.0.2.8`), located within the Data network (`192.0.2.0/24`)."
+        ))
+        self.assertIn("| Data (192.0.2.0/24) | POS (198.51.100.0/30) | Isolated | Restricted |", text)
+        self.assertIn("#### Data to POS", text)
+        self.assertIn("using ICMP, selected TCP ports and selected UDP ports.", text)
+        self.assertIn("consistent with the planned restriction", text)
+        self.assertIn("does not independently establish that traffic was blocked by the firewall", text)
+        self.assertIn("traffic in the reverse direction, unless separately tested", text)
+        self.assertIn("`open|filtered`", text)
+        self.assertIn("Plan notes provided by the tester, not verified by the tool:", text)
+        self.assertNotIn("Data, Voice or Security", text)
+
+        case["expected"] = "allowed"
+        self.assertNotIn("consistent with the planned restriction", commentary(report))
+
+    def test_commentary_identifies_multiple_testing_positions(self):
+        second = {**self.case, "id": "second", "source": "Voice",
+                  "source_network": "203.0.113.0/24"}
+        report = {"cases": [
+            {"case": self.case, "run": {"status": "complete", "source_ip": "192.0.2.8"},
+             "outcome": "Restricted", "observations": []},
+            {"case": second, "run": {"status": "incomplete", "source_ip": "203.0.113.4"},
+             "outcome": "Incomplete", "observations": []},
+            {"case": {**self.case, "id": "untested", "source": "Security"},
+             "run": None, "outcome": "Not tested", "observations": []},
+        ]}
+        text = commentary(report)
+        self.assertIn("`192.0.2.8` in the Data network (`192.0.2.0/24`)", text)
+        self.assertIn("`203.0.113.4` in the Voice network (`203.0.113.0/24`)", text)
+        self.assertIn("was attempted from `203.0.113.4`", text)
+        self.assertIn("#### Security to POS\n\nThis path was not tested", text)
 
     def test_commentary_limits_response_table_and_prioritises_positive_results(self):
         observations = [

@@ -131,33 +131,39 @@ def _response_summary(observations):
 def commentary(report):
     completed = any(row["run"] and row["run"].get("status") == "complete" for row in report["cases"])
     attempted = any(row["run"] for row in report["cases"])
-    lines = [
-        "Network segmentation controls are intended to restrict communication between networks "
-        "according to business and security requirements. Connectivity testing samples the "
-        "paths available from the assessment host; it does not review firewall configurations "
-        "or independently establish the intended policy.",
-        "",
-    ]
-    if completed:
-        lines.append(
-            "Network segregation was assessed through sampled connectivity testing from the "
-            "source networks listed below, where completed. Any incomplete or untested cases "
-            "remain outstanding."
-        )
-    elif attempted:
-        lines.append(
-            "Connectivity testing was attempted, but no planned case completed. "
-            "Incomplete and untested cases remain outstanding; the planned access has "
-            "not been independently verified."
-        )
+    sources = list(dict.fromkeys(
+        (row["run"]["source_ip"], row["case"]["source"], row["case"]["source_network"])
+        for row in report["cases"] if row["run"]
+    ))
+    if len(sources) == 1:
+        address, name, network = sources[0]
+        action = "was undertaken" if completed else "was attempted"
+        lines = [
+            f"Representative connectivity testing {action} from the assessment host "
+            f"(`{address}`), located within the {name} network (`{network}`)."
+        ]
+    elif sources:
+        action = "was undertaken" if completed else "was attempted"
+        lines = [
+            f"Representative connectivity testing {action} from the following assessment hosts:",
+            "",
+        ]
+        lines.extend(f"- `{address}` in the {name} network (`{network}`)"
+                     for address, name, network in sources)
     else:
-        lines.append(
+        lines = [
             "The planned connectivity tests were not performed. The expected access has not "
             "been independently verified."
-        )
+        ]
+    if attempted and not completed:
+        lines.extend([
+            "",
+            "Connectivity testing was attempted, but no planned case completed. "
+            "Incomplete and untested cases remain outstanding.",
+        ])
     lines.extend([
         "",
-        "The planned paths and expected access are summarised below alongside the test outcomes. "
+        "The following table summarises the planned network paths and their outcomes. "
         "Expected access reflects the assessment plan and is not a verified firewall policy.",
         "",
         "| Source Network | Destination Network | Expected Access | Test Outcome |",
@@ -185,39 +191,32 @@ def commentary(report):
             f"#### {_markdown_cell(case['source'])} to {_markdown_cell(case['destination'])}",
             "",
         ])
-        expected = {
-            "isolated": "restricted",
-            "allowed": "allowed",
-            "unknown": "not specified",
-        }[case["expected"]]
-        lines.append(
-            f"The assessment plan recorded access from {case['source']} "
-            f"({case['source_network']}) to {case['destination']} ({case['targets']}) "
-            f"as {expected}. This expectation should be confirmed against the agreed policy "
-            "and any authorised exceptions."
-        )
         if not run:
-            lines.extend([
-                "",
+            lines.append(
                 "This path was not tested. Its segmentation controls cannot be assessed "
-                "from the available evidence.",
-            ])
+                "from the available evidence."
+            )
             continue
         protocols = []
         if case["icmp"]:
-            protocols.append("Internet Control Message Protocol (ICMP)")
+            protocols.append("ICMP")
         if case["tcp_ports"]:
-            protocols.append("Transmission Control Protocol (TCP)")
+            protocols.append("selected TCP ports")
         if case.get("udp_ports"):
-            protocols.append("User Datagram Protocol (UDP)")
+            protocols.append("selected UDP ports")
+        if len(protocols) > 1:
+            checks = ", ".join(protocols[:-1]) + " and " + protocols[-1]
+        else:
+            checks = protocols[0]
+        action = "performed" if run.get("status") == "complete" else "attempted"
         lines.extend([
-            "",
-            f"Testing was attempted from {run['source_ip']} within the planned source network "
-            f"towards {case['destination']} ({case['targets']}). The selected checks included "
-            f"{', '.join(protocols)} against the planned targets and ports. "
-            f"Destination exclusions: {', '.join(case['exclude']) or 'none'}.",
+            f"Connectivity testing was {action} from `{run['source_ip']}` towards "
+            f"selected targets within {case['destination']} (`{case['targets']}`), "
+            f"using {checks}.",
             "",
         ])
+        if case["exclude"]:
+            lines.extend([f"Excluded targets: {', '.join(case['exclude'])}.", ""])
         responses = _response_summary(row["observations"])
         if run.get("status") != "complete":
             lines.append(
@@ -238,29 +237,20 @@ def commentary(report):
             )
         elif row["outcome"] == "Inconclusive":
             lines.append(
-                "The available results were inconclusive. UDP services that Nmap classified as "
-                "`open|filtered` could not be distinguished as open or blocked, while other "
-                "selected services did not produce a result that established connectivity. "
-                "Accordingly, these observations do not establish whether the selected services "
-                "were accessible or whether the path was isolated."
+                "The available results were inconclusive. Nmap reported a host as up for a "
+                "reason that did not confirm an ICMP echo reply. The observations do not "
+                "establish whether the selected services were accessible or the path was isolated."
             )
         elif row["outcome"] == "Restricted":
-            lines.append(
-                "No connectivity was evidenced from the selected testing position. "
-                "This result is consistent with the path being restricted, but it does not prove "
-                "that segmentation controls blocked the traffic."
+            comparison = (
+                " This is consistent with the planned restriction."
+                if case["expected"] == "isolated" else ""
             )
-            limitation_states = {
-                (item["protocol"], item["state"])
-                for item in row["observations"]
-                if item["state"] in {"filtered", "open|filtered"}
-            }
-            if limitation_states:
-                lines.append(
-                    "The Nmap results included `filtered` or `open|filtered` states. These can "
-                    "reflect a filtering device or a silent/non-responsive service and are not "
-                    "evidence of an accessible service."
-                )
+            lines.append(
+                "The assessment did not identify confirmed connectivity to the selected "
+                f"destinations or services.{comparison} However, the absence of confirmed "
+                "connectivity does not independently establish that traffic was blocked by the firewall."
+            )
         else:
             lines.append(
                 "No connectivity was observed during the selected checks. This is consistent "
@@ -286,15 +276,30 @@ def commentary(report):
             lines.extend(["", f"Run error: {' '.join(run['error'].splitlines())}"])
     lines.extend([
         "",
-        "The assessment is limited to the recorded source hosts, selected targets, protocols, "
-        "ports and testing times. Uncompleted and untested paths remain outstanding. "
-        "Closed-port responses may originate from an intermediate device, and a lack of "
-        "response does not prove isolation. Filtered and UDP open|filtered results can reflect "
-        "filtering or unavailable/non-responsive services and are not evidence of accessibility.",
+        "The assessment was limited to the recorded source hosts, selected targets, protocols, "
+        "ports and testing times. It does not establish whether equivalent restrictions apply "
+        "to other source hosts or untested networks, or to traffic in the reverse direction, "
+        "unless separately tested. Incomplete and untested paths remain outstanding.",
+    ])
+    if any(item["state"] in {"filtered", "open|filtered"}
+           for row in report["cases"] for item in row["observations"]):
+        lines.extend([
+            "",
+            "Nmap `filtered` and UDP `open|filtered` results can reflect filtering or "
+            "unavailable or non-responsive services. They do not prove that a service is "
+            "accessible or that traffic was blocked by a firewall.",
+        ])
+    if any(item["state"] == "closed"
+           for row in report["cases"] for item in row["observations"]):
+        lines.extend([
+            "",
+            "Closed-port responses may originate from an intermediate device and do not "
+            "establish that a service was accessible.",
+        ])
+    lines.extend([
         "",
-        "Overall, the observations should be considered alongside the agreed segmentation "
-        "requirements, approved exceptions and any corroborating evidence. The tool does not "
-        "review firewall configurations or automatically confirm findings.",
+        "The tool does not review firewall configurations or automatically confirm findings. "
+        "Review the observations against the agreed policy and any authorised exceptions.",
     ])
     return "\n".join(lines)
 

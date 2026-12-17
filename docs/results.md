@@ -36,7 +36,10 @@ evidence, general remediation guidance and references. Expected access comes
 from the plan, not a firewall configuration review. Review and tailor the
 draft to the engagement before using it in a report.
 
-The commentary describes each case, including incomplete and untested paths.
+The commentary identifies the assessment hosts, summarises the planned paths
+and outcomes in a table, and describes each case, including incomplete and
+untested paths. It explains that results do not establish restrictions on
+untested hosts or networks, or in the reverse direction unless separately tested.
 It groups meaningful responses by destination, limits long response lists and
 summarises inconclusive UDP results instead of listing each one. The complete
 observations and raw scan files remain in the evidence section and run
