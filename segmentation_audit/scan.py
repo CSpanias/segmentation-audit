@@ -138,7 +138,8 @@ def save_run(path, result):
     path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def execute(case, engagement, output, source, interface, scan_commands):
+def execute(case, engagement, output, source, interface, scan_commands, on_check=None):
+    notify = on_check or (lambda kind, finished: None)
     if not shutil.which("nmap"):
         raise AuditError("Nmap was not found on PATH. Install it on the assessment VM.")
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
@@ -167,6 +168,7 @@ def execute(case, engagement, output, source, interface, scan_commands):
             }
             result["checks"].append(check)
             save_run(run_path, result)
+            notify(kind, False)
             completed = subprocess.run(args, cwd=directory, capture_output=True, text=True)
             (directory / f"{kind}.stdout.txt").write_text(completed.stdout, encoding="utf-8")
             (directory / f"{kind}.stderr.txt").write_text(completed.stderr, encoding="utf-8")
@@ -180,6 +182,7 @@ def execute(case, engagement, output, source, interface, scan_commands):
             check["observations"] = parse_nmap(directory / f"{kind}.xml", kind)
             check["status"] = "complete"
             save_run(run_path, result)
+            notify(kind, True)
         result["status"] = "complete"
     except (AuditError, OSError) as exc:
         result["error"] = str(exc)

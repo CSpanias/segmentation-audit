@@ -8,6 +8,14 @@ import sys
 from pathlib import Path
 
 from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    Progress,
+    SpinnerColumn,
+    TaskProgressColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
 from rich.table import Table
 from rich.text import Text
 from rich_argparse import RawDescriptionRichHelpFormatter
@@ -348,8 +356,8 @@ def main(argv=None):
                          if args.case in (number, item["id"])), None)
             if case is None:
                 raise AuditError(f"Unknown case ID: {args.case}")
-            console.print(Text("[*] Checking the route to every non-excluded target...", style="cyan"))
-            source, interface = verify_routes(case)
+            with console.status("Checking route to every non-excluded target..."):
+                source, interface = verify_routes(case)
             planned = commands(case, source, interface)
             console.print()
             show_plan(plan, selected_id=case["id"])
@@ -359,23 +367,48 @@ def main(argv=None):
             console.print(Text("Commands (run in the evidence directory):", style="bold"))
             for _, command in planned:
                 console.print(Text("  " + shlex.join(command)))
-            console.print(Text(
-                "Only proceed if these targets, protocols, ports and rate are authorised.",
-                style="yellow",
-            ))
-            console.print(Text("[*] Running checks. Nmap output is saved as evidence.", style="cyan"))
-            try:
-                directory, result = execute(
-                    case, plan["engagement"], args.output, source, interface, planned
-                )
-            except (AuditError, OSError, KeyboardInterrupt) as exc:
+            console.print(Text("Running checks. Nmap output is saved as evidence.", style="cyan"))
+            labels = {"icmp": "ICMP", "tcp": "TCP", "udp": "UDP"}
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("{task.description}"),
+                BarColumn(),
+                TaskProgressColumn(),
+                TimeElapsedColumn(),
+                console=console,
+                transient=True,
+                disable=not console.is_terminal,
+            ) as progress:
+                task = progress.add_task("Preparing checks", total=len(planned))
+
+                def on_check(kind, finished):
+                    if finished:
+                        progress.advance(task)
+                    else:
+                        progress.update(
+                            task,
+                            description=f"Running {labels.get(kind, kind)} check with Nmap",
+                        )
+
                 try:
-                    generate_report(plan, args.output, hostname)
-                except (AuditError, OSError) as report_error:
-                    raise AuditError(
-                        f"Run failed or was interrupted: {exc}; report generation failed: {report_error}"
-                    ) from exc
-                raise
+                    directory, result = execute(
+                        case,
+                        plan["engagement"],
+                        args.output,
+                        source,
+                        interface,
+                        planned,
+                        on_check,
+                    )
+                except (AuditError, OSError, KeyboardInterrupt) as exc:
+                    progress.stop()
+                    try:
+                        generate_report(plan, args.output, hostname)
+                    except (AuditError, OSError) as report_error:
+                        raise AuditError(
+                            f"Run failed or was interrupted: {exc}; report generation failed: {report_error}"
+                        ) from exc
+                    raise
             console.print(Text(f"[+] Run complete: {directory}", style="green"))
             console.print(Text(f"    Checks completed: {len(result['checks'])}"))
             generate_report(plan, args.output, hostname)
