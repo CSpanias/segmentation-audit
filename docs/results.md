@@ -25,7 +25,8 @@ XML rather than inventing individual results.
 The report uses the latest run matching each case and engagement name.
 Editing a case or changing the engagement name means previous runs no longer
 match it. Incomplete runs and their available evidence remain in the output
-directory. Regenerating the report replaces the report files, not the runs.
+directory. Each run updates the report files, not the previous runs. SureFormat
+XML is updated only when `--csacyber` is supplied and may otherwise be stale.
 
 The draft report includes the planned paths, test outcomes, available
 evidence, general remediation guidance and references. Expected access comes

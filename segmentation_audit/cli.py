@@ -112,22 +112,15 @@ def parser():
         formatter_class=RawDescriptionRichHelpFormatter,
     )
     sub = root.add_subparsers(dest="command", required=True)
-    init = sub.add_parser(
-        "init", help="Create an assessment plan interactively.",
-        formatter_class=RawDescriptionRichHelpFormatter,
-    )
-    init.add_argument(
-        "plan", nargs="?", default="plan.json", metavar="PLAN_FILE",
-        help="Output plan file (default: plan.json)",
-    )
     plan = sub.add_parser(
-        "plan", help="Validate and display the assessment matrix.",
+        "plan", help="Create a plan or show an existing assessment matrix.",
         formatter_class=RawDescriptionRichHelpFormatter,
     )
     plan.add_argument(
         "plan", nargs="?", default="plan.json", metavar="PLAN_FILE",
         help="JSON assessment plan (default: plan.json)",
     )
+    plan.add_argument("--show", action="store_true", help="Show an existing plan instead of creating one")
     run = sub.add_parser(
         "run", help="Run one case from the current source segment.",
         formatter_class=RawDescriptionRichHelpFormatter,
@@ -139,17 +132,8 @@ def parser():
     run.add_argument("--case", required=True, help="Case number or case ID to run")
     run.add_argument("--output", default="assessment", help="Evidence directory")
     run.add_argument("--yes", action="store_true", help="Skip SCAN confirmation for authorised automation")
-    report = sub.add_parser(
-        "report", help="Generate offline HTML, JSON and Markdown.",
-        formatter_class=RawDescriptionRichHelpFormatter,
-    )
-    report.add_argument(
-        "plan", nargs="?", default="plan.json", metavar="PLAN_FILE",
-        help="JSON assessment plan (default: plan.json)",
-    )
-    report.add_argument("--output", default="assessment", help="Evidence directory")
-    report.add_argument("--csacyber", action="store_true", help="Export SureFormat XML")
-    report.add_argument("--hostname", help="Hostname for SureFormat export")
+    run.add_argument("--csacyber", action="store_true", help="Export SureFormat XML")
+    run.add_argument("--hostname", help="Hostname for SureFormat export")
     return root
 
 
@@ -323,17 +307,29 @@ def show_plan(plan, selected_id=None):
         console.print(Text(detail))
 
 
+def generate_report(plan, output, hostname):
+    report = write_report(plan, output, hostname)
+    console.print(Text(f"[+] Report generated: {output}/report.html", style="green"))
+    console.print(Text(f"    Cases: {len(report['cases'])}; JSON and Markdown also saved."))
+    if hostname:
+        console.print(Text(f"    SureFormat XML: {output}/report.xml"))
+    elif (Path(output) / "report.xml").exists():
+        console.print(Text(
+            "[!] Existing report.xml was not updated and may be stale.", style="yellow"
+        ))
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        if args.command == "init":
-            create_plan(args.plan)
+        if args.command == "plan":
+            if not args.show:
+                create_plan(args.plan)
+            show_plan(load_plan(args.plan))
             return 0
         plan = load_plan(args.plan)
-        if args.command == "plan":
-            show_plan(plan)
-        elif args.command == "report":
-            if args.hostname and not args.csacyber:
+        if args.command == "run":
+            if args.hostname is not None and not args.csacyber:
                 raise AuditError("--hostname requires --csacyber.")
             hostname = args.hostname
             if args.csacyber and hostname is None:
@@ -345,16 +341,7 @@ def main(argv=None):
                     raise AuditError("A hostname is required for the SureFormat export.") from exc
             if args.csacyber and not hostname.strip():
                 raise AuditError("A non-empty hostname is required for the SureFormat export.")
-            report = write_report(plan, args.output, hostname.strip() if hostname else None)
-            console.print(Text(f"[+] Report generated: {args.output}/report.html", style="green"))
-            console.print(Text(f"    Cases: {len(report['cases'])}; JSON and Markdown also saved."))
-            if args.csacyber:
-                console.print(Text(f"    SureFormat XML: {args.output}/report.xml"))
-            elif (Path(args.output) / "report.xml").exists():
-                console.print(Text(
-                    "[!] Existing report.xml was not updated and may be stale.", style="yellow"
-                ))
-        else:
+            hostname = hostname.strip() if hostname else None
             case = next((item for number, item in numbered_cases(plan)
                          if args.case in (number, item["id"])), None)
             if case is None:
@@ -384,10 +371,21 @@ def main(argv=None):
                 if answer != "SCAN":
                     raise AuditError("Scan cancelled; no checks were run.")
             console.print(Text("[*] Running checks. Nmap output is saved as evidence.", style="cyan"))
-            directory, result = execute(case, plan["engagement"], args.output, source, interface, planned)
+            try:
+                directory, result = execute(
+                    case, plan["engagement"], args.output, source, interface, planned
+                )
+            except (AuditError, OSError, KeyboardInterrupt) as exc:
+                try:
+                    generate_report(plan, args.output, hostname)
+                except (AuditError, OSError) as report_error:
+                    raise AuditError(
+                        f"Run failed or was interrupted: {exc}; report generation failed: {report_error}"
+                    ) from exc
+                raise
             console.print(Text(f"[+] Run complete: {directory}", style="green"))
             console.print(Text(f"    Checks completed: {len(result['checks'])}"))
-            console.print(Text("    Generate an updated report with the report command."))
+            generate_report(plan, args.output, hostname)
         return 0
     except (AuditError, OSError) as exc:
         Console(stderr=True).print(Text(f"[-] {exc}", style="red"))

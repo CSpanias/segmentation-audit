@@ -35,9 +35,8 @@ class KaliIntegrationTests(unittest.TestCase):
                 "engagement": "Local integration test", "cases": [case],
             }), encoding="utf-8")
             self.assertEqual(main(["run", str(plan_path), "--case", "local", "--output",
-                                   output, "--yes"]), 0)
-            self.assertEqual(main(["report", str(plan_path), "--output", output,
-                                   "--csacyber", "--hostname", "test.example"]), 0)
+                                   output, "--yes", "--csacyber", "--hostname", "test.example"]), 0)
+            self.assertTrue((Path(output) / "report.xml").exists())
             report = json.loads((Path(output) / "report.json").read_text(encoding="utf-8"))
             row = report["cases"][0]
             self.assertEqual(row["outcome"], "Connectivity observed")
@@ -79,7 +78,6 @@ class KaliIntegrationTests(unittest.TestCase):
                                 encoding="utf-8")
                 self.assertEqual(main(["run", str(plan), "--case", "local-udp",
                                        "--output", output, "--yes"]), 0)
-                self.assertEqual(main(["report", str(plan), "--output", output]), 0)
                 report = json.loads((Path(output) / "report.json").read_text(encoding="utf-8"))
                 self.assertEqual(report["cases"][0]["outcome"], "Connectivity observed")
                 self.assertEqual(report["cases"][0]["observations"][0]["protocol"], "udp")

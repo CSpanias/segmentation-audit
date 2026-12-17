@@ -9,7 +9,7 @@ with the client before starting.
 From a secure engagement directory, run:
 
 ```bash
-segmentation-audit init
+segmentation-audit plan
 ```
 
 Enter names and exact IPv4 addresses or CIDRs for the networks involved.
@@ -35,13 +35,14 @@ exact host with the client's permission and specify its address as a `/32`.
 Each target range is limited to 4096 addresses; split larger ranges into
 separate cases.
 
-The plan is saved as `plan.json`. Supply a different filename after `init`
-if required. Existing plans do not need a UDP field to remain usable.
+The plan is saved as `plan.json`, and the assessment matrix is displayed.
+Supply a different filename after `plan` if required. Existing plans do not
+need a UDP field to remain usable.
 
 ## 2. Review the matrix
 
 ```bash
-segmentation-audit plan
+segmentation-audit plan --show
 ```
 
 Check the source, destination, expected access and checks for every case.
@@ -69,18 +70,16 @@ use the same source IP and interface. It shows the Nmap commands and requires
 `SCAN` before running them. Routes are checked again before each command, but
 can change during a scan.
 
+Each run updates `assessment/report.html` and the JSON and Markdown reports,
+including any incomplete evidence if a scan fails or is interrupted. Open
+the HTML file locally. Add `--csacyber --hostname HOSTNAME` to the run command
+to also generate SureFormat XML; include these options on subsequent runs to
+keep that XML up to date. The directory also contains raw Nmap evidence. Keep
+these files secure.
+
 Move the VM and repeat for the other cases. If a case cannot be tested, leave
 it untested rather than assuming a result.
 
-## 4. Generate the report
-
-```bash
-segmentation-audit report
-```
-
-Open `assessment/report.html` locally. The directory also contains JSON,
-draft Markdown commentary and raw Nmap evidence. Keep these files secure.
-
 The commands use `plan.json` and the `assessment` directory in the current
 directory by default. You can provide a different plan filename and, for
-`run` and `report`, an `--output` directory.
+`run`, an `--output` directory.

@@ -24,7 +24,7 @@ checks may require elevated privileges.
 1. **Create a plan** in a secure engagement directory:
 
    ```bash
-   segmentation-audit init
+   segmentation-audit plan
    ```
 
    Enter named IPv4 networks, then select the source, destination and
@@ -32,13 +32,14 @@ checks may require elevated privileges.
    default to yes; skip any checks that are not authorised. The suggested
    port lists can be changed.
 
-2. **Review the matrix:**
+   The assessment matrix is displayed automatically. To review an existing
+   plan later, run:
 
    ```bash
-   segmentation-audit plan
+   segmentation-audit plan --show
    ```
 
-3. **Move the Kali VM to the source network and run each case:**
+2. **Move the Kali VM to the source network and run each case:**
 
    ```bash
    segmentation-audit run --case 1
@@ -48,14 +49,9 @@ checks may require elevated privileges.
    asks for confirmation. Use the ID shown in the matrix and repeat from
    the other source networks.
 
-4. **Generate the report:**
-
-   ```bash
-   segmentation-audit report
-   ```
-
-   Open `assessment/report.html`. JSON, draft commentary and raw evidence
-   are saved alongside it. Protect these files as client data.
+   Each run updates `assessment/report.html`, JSON and draft commentary.
+   Raw evidence is saved alongside them. Protect these files as client data.
+   Add `--csacyber --hostname HOSTNAME` to export SureFormat XML.
 
 Commands use `plan.json` and the `assessment` directory by default. Provide a
 different plan filename or `--output` directory if needed.

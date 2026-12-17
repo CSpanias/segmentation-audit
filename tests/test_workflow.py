@@ -312,19 +312,72 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("<h3>References</h3>", report_html)
         self.assertIn('href="https://nmap.org/book/man-port-scanning-basics.html"', report_html)
 
-    def test_csacyber_cli_exports_xml_and_requires_hostname(self):
+    def test_run_exports_xml_and_validates_hostname_before_scanning(self):
         output = self.root / "out"
         with patch("sys.stdin.isatty", return_value=False):
-            self.assertEqual(cli.main(["report", str(self.plan_path), "--output", str(output),
-                                       "--csacyber"]), 1)
+            self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "1",
+                                       "--output", str(output), "--csacyber", "--yes"]), 1)
         self.assertFalse(output.exists())
-        self.assertEqual(cli.main(["report", str(self.plan_path), "--output", str(output),
-                                   "--csacyber", "--hostname", "test.example"]), 0)
+        with patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")), \
+             patch("segmentation_audit.cli.commands", return_value=[]), \
+             patch("segmentation_audit.cli.execute", return_value=(self.root, {"checks": []})):
+            self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "1",
+                                       "--output", str(output), "--yes", "--csacyber",
+                                       "--hostname", "test.example"]), 0)
         self.assertEqual(ET.parse(output / "report.xml").find(".//vulnerability").get("id"), "SC-1874")
         self.assertTrue((output / "report.json").exists())
-        help_text = cli.parser()._subparsers._group_actions[0].choices["report"].format_help()
+        help_text = cli.parser()._subparsers._group_actions[0].choices["run"].format_help()
         self.assertIn("--csacyber", help_text)
         self.assertIn("--hostname", help_text)
+
+    def test_run_automatically_reports_completed_and_incomplete_evidence(self):
+        output = self.root / "out"
+
+        def fake_nmap(args, cwd, **kwargs):
+            kind = "icmp" if "-sn" in args else "tcp"
+            (Path(cwd) / f"{kind}.xml").write_text(
+                ICMP_XML if kind == "icmp" else TCP_XML, encoding="utf-8"
+            )
+            return SimpleNamespace(returncode=0, stdout="evidence", stderr="")
+
+        args = ["run", str(self.plan_path), "--case", "1", "--output", str(output), "--yes"]
+        with patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")), \
+             patch("segmentation_audit.scan.shutil.which", return_value="nmap"), \
+             patch("segmentation_audit.scan.verify_routes", return_value=("192.0.2.8", "eth0")), \
+             patch("segmentation_audit.scan.subprocess.run", side_effect=fake_nmap):
+            self.assertEqual(cli.main(args), 0)
+        report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["cases"][0]["outcome"], "Connectivity observed")
+        self.assertTrue((output / "report.html").exists())
+        self.assertTrue((output / "commentary.md").exists())
+
+        failure = SimpleNamespace(returncode=1, stdout="", stderr="insufficient privileges")
+        with patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")), \
+             patch("segmentation_audit.scan.shutil.which", return_value="nmap"), \
+             patch("segmentation_audit.scan.verify_routes", return_value=("192.0.2.8", "eth0")), \
+             patch("segmentation_audit.scan.subprocess.run", return_value=failure):
+            self.assertEqual(cli.main(args), 1)
+        report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["cases"][0]["outcome"], "Incomplete")
+        self.assertIn("Nmap icmp failed", report["cases"][0]["run"]["error"])
+
+    def test_report_failure_is_not_reported_as_success(self):
+        with patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")), \
+             patch("segmentation_audit.cli.commands", return_value=[]), \
+             patch("segmentation_audit.cli.execute", return_value=(self.root, {"checks": []})), \
+             patch("segmentation_audit.cli.write_report", side_effect=OSError("disk full")):
+            self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "1", "--yes"]), 1)
+
+    def test_interrupted_run_updates_report(self):
+        output = self.root / "out"
+        with patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")), \
+             patch("segmentation_audit.scan.shutil.which", return_value="nmap"), \
+             patch("segmentation_audit.scan.verify_routes", return_value=("192.0.2.8", "eth0")), \
+             patch("segmentation_audit.scan.subprocess.run", side_effect=KeyboardInterrupt):
+            self.assertEqual(cli.main(["run", str(self.plan_path), "--case", "1",
+                                       "--output", str(output), "--yes"]), 130)
+        report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["cases"][0]["outcome"], "Incomplete")
 
     def test_interactive_plan_creation_and_no_overwrite(self):
         destination = self.root / "created.json"
@@ -334,14 +387,21 @@ class WorkflowTests(unittest.TestCase):
             "1", "y", "y", "443,445", "n", "20", "Example", "n",
         ])
         with patch("sys.stdin.isatty", return_value=True), \
+             patch("segmentation_audit.cli.console", Console(file=io.StringIO())) as output, \
              patch("builtins.input", side_effect=lambda _: next(answers)):
-            self.assertEqual(cli.main(["init", str(destination)]), 0)
+            self.assertEqual(cli.main(["plan", str(destination)]), 0)
+        self.assertIn("Assessment Matrix", output.file.getvalue())
+        self.assertIn("Case 1 (data-to-pos)", output.file.getvalue())
         plan = load_plan(destination)
         self.assertEqual(plan["cases"][0]["tcp_ports"], [443, 445])
         self.assertEqual(plan["cases"][0]["exclude"], ["198.51.100.3"])
         with patch("sys.stdin.isatty", return_value=True):
-            self.assertEqual(cli.main(["init", str(destination)]), 1)
+            self.assertEqual(cli.main(["plan", str(destination)]), 1)
         self.assertEqual(load_plan(destination), plan)
+        output = io.StringIO()
+        with patch("segmentation_audit.cli.console", Console(file=output)):
+            self.assertEqual(cli.main(["plan", "--show", str(destination)]), 0)
+        self.assertIn("Case 1 (data-to-pos)", output.getvalue())
 
     def test_interactive_default_ports_and_icmp_only(self):
         destination = self.root / "created.json"
@@ -355,7 +415,7 @@ class WorkflowTests(unittest.TestCase):
         with patch("sys.stdin.isatty", return_value=True), \
              patch("segmentation_audit.cli.console", styled_console), \
              patch("builtins.input", side_effect=lambda _: next(answers)):
-            self.assertEqual(cli.main(["init", str(destination)]), 0)
+            self.assertEqual(cli.main(["plan", str(destination)]), 0)
         cases = load_plan(destination)["cases"]
         self.assertTrue(cases[0]["icmp"])
         self.assertEqual(cases[0]["tcp_ports"], [22, 80, 443, 445, 1433, 3389, 8080, 8443])
@@ -377,7 +437,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("[Checks]", output.getvalue())
         self.assertIn("\n\n", output.getvalue())
 
-    def test_init_uses_default_filename(self):
+    def test_plan_uses_default_filename(self):
         directory = self.root / "new-engagement"
         directory.mkdir()
         destination = directory / "plan.json"
@@ -390,7 +450,7 @@ class WorkflowTests(unittest.TestCase):
             os.chdir(directory)
             with patch("sys.stdin.isatty", return_value=True), \
                  patch("builtins.input", side_effect=lambda _: next(answers)):
-                self.assertEqual(cli.main(["init"]), 0)
+                self.assertEqual(cli.main(["plan"]), 0)
         finally:
             os.chdir(previous)
         self.assertEqual(load_plan(destination)["cases"][0]["id"], "data-to-pos")
@@ -400,7 +460,7 @@ class WorkflowTests(unittest.TestCase):
         env.pop("NO_COLOR", None)
         env["FORCE_COLOR"] = "1"
         env["TERM"] = "xterm"
-        for args, expected in ((["--help"], "init"), (["init", "--help"], "plan.json"),
+        for args, expected in ((["--help"], "plan"), (["plan", "--help"], "plan.json"),
                                (["run", "--help"], "--case")):
             with self.subTest(args=args):
                 result = subprocess.run(
@@ -416,11 +476,11 @@ class WorkflowTests(unittest.TestCase):
             cwd=ROOT, env=env, capture_output=True, text=True, check=True,
         )
         self.assertNotIn("\x1b[", result.stdout)
-        self.assertIn("init", result.stdout)
+        self.assertIn("plan", result.stdout)
 
     def test_commands_use_default_or_explicit_plan_file(self):
         parser = cli.parser()
-        for command in ("init", "plan", "run", "report"):
+        for command in ("plan", "run"):
             options = ["--case", "data-to-pos"] if command == "run" else []
             with self.subTest(command=command):
                 self.assertEqual(parser.parse_args([command, *options]).plan, "plan.json")
@@ -442,7 +502,8 @@ class WorkflowTests(unittest.TestCase):
                  patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")) as route, \
                  patch("segmentation_audit.cli.commands", return_value=[]), \
                  patch("segmentation_audit.cli.execute", return_value=(self.root, {"checks": []})):
-                self.assertEqual(cli.main(["run", str(self.plan_path), "--case", selection, "--yes"]), 0)
+                self.assertEqual(cli.main(["run", str(self.plan_path), "--case", selection,
+                                           "--output", str(self.root), "--yes"]), 0)
                 self.assertEqual(route.call_args.args[0]["id"], "second")
                 self.assertRegex(output.getvalue(), r"│ 2\s+│ Data")
                 self.assertIn("Case 2 (second): ICMP; TCP 443", output.getvalue())
@@ -460,7 +521,7 @@ class WorkflowTests(unittest.TestCase):
         self.plan_path.write_text(json.dumps(plan), encoding="utf-8")
         output = io.StringIO()
         with patch("segmentation_audit.cli.console", Console(file=output, width=160)):
-            self.assertEqual(cli.main(["plan", str(self.plan_path)]), 0)
+            self.assertEqual(cli.main(["plan", str(self.plan_path), "--show"]), 0)
         self.assertIn("2 (other)", output.getvalue())
         self.assertIn("3 (1)", output.getvalue())
         for selection, expected in (("1", "1"), ("2", "other"), ("3", "1")):
@@ -468,7 +529,8 @@ class WorkflowTests(unittest.TestCase):
                  patch("segmentation_audit.cli.verify_routes", return_value=("192.0.2.8", "eth0")) as route, \
                  patch("segmentation_audit.cli.commands", return_value=[]), \
                  patch("segmentation_audit.cli.execute", return_value=(self.root, {"checks": []})):
-                self.assertEqual(cli.main(["run", str(self.plan_path), "--case", selection, "--yes"]), 0)
+                self.assertEqual(cli.main(["run", str(self.plan_path), "--case", selection,
+                                           "--output", str(self.root), "--yes"]), 0)
                 self.assertEqual(route.call_args.args[0]["id"], expected)
 
     def test_matrix_keeps_typical_cases_on_one_line_and_shows_full_checks(self):
@@ -482,7 +544,7 @@ class WorkflowTests(unittest.TestCase):
                 "udp_ports": [53, 123, 161],
             })
         output = io.StringIO()
-        with patch("segmentation_audit.cli.console", Console(file=output, width=120)):
+        with patch("segmentation_audit.cli.console", Console(file=output, width=120, legacy_windows=False)):
             cli.show_plan({"engagement": "Example", "cases": cases})
         text = output.getvalue()
         self.assertTrue(text.startswith("[Example: Assessment Matrix]\n"))
@@ -499,7 +561,7 @@ class WorkflowTests(unittest.TestCase):
                 text,
             )
         output = io.StringIO()
-        with patch("segmentation_audit.cli.console", Console(file=output, width=120)):
+        with patch("segmentation_audit.cli.console", Console(file=output, width=120, legacy_windows=False)):
             cli.show_plan(load_plan(ROOT / "example-plan.json"))
         rows = [line for line in output.getvalue().splitlines() if line.startswith("│")]
         self.assertEqual(len(rows), 2)
@@ -515,7 +577,7 @@ class WorkflowTests(unittest.TestCase):
         ])
         with patch("sys.stdin.isatty", return_value=True), \
              patch("builtins.input", side_effect=lambda _: next(answers)):
-            self.assertEqual(cli.main(["init", str(destination)]), 0)
+            self.assertEqual(cli.main(["plan", str(destination)]), 0)
         case = load_plan(destination)["cases"][0]
         self.assertEqual(case["id"], "data-to-pos")
         self.assertEqual(case["source_network"], "192.0.2.0/24")
@@ -542,9 +604,9 @@ class WorkflowTests(unittest.TestCase):
 
         with patch("sys.stdin.isatty", return_value=True), \
              patch("sys.stderr", output), \
-             patch("segmentation_audit.cli.console", Console(file=output, width=120)), \
+             patch("segmentation_audit.cli.console", Console(file=output, width=120, legacy_windows=False)), \
              patch("builtins.input", side_effect=answer):
-            self.assertEqual(cli.main(["init", str(destination)]), 0)
+            self.assertEqual(cli.main(["plan", str(destination)]), 0)
         cases = load_plan(destination)["cases"]
         self.assertEqual([case["expected"] for case in cases], ["isolated", "allowed", "unknown"])
         self.assertEqual((cases[0]["source"], cases[0]["destination"]), ("Data VLAN", "POS VLAN"))
