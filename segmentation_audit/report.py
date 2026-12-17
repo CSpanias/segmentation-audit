@@ -93,10 +93,51 @@ def _markdown_cell(value):
     return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
+def _response_summary(observations):
+    hosts = {}
+    for item in observations:
+        protocol, state = item["protocol"], item["state"]
+        if (protocol, state) not in {
+            ("icmp", "echo-reply"), ("tcp", "open"), ("tcp", "closed"),
+            ("udp", "open"), ("udp", "closed"),
+        }:
+            continue
+        groups = hosts.setdefault(item["host"], {})
+        values = groups.setdefault((protocol, state), [])
+        if protocol != "icmp":
+            values.append(
+                f"{item['count']} ports (aggregated)" if item.get("count") else str(item["port"])
+            )
+
+    def format_group(group, values):
+        protocol, state = group
+        if protocol == "icmp":
+            return "ICMP echo reply"
+        shown = ", ".join(values[:10])
+        if len(values) > 10:
+            shown += ", and others (see evidence)"
+        return f"{protocol.upper()} {state}: {shown}"
+
+    ranked = sorted(
+        hosts.items(),
+        key=lambda entry: not any(state in {"open", "echo-reply"} for _, state in entry[1]),
+    )
+    return [
+        (host, "; ".join(format_group(group, values) for group, values in groups.items()))
+        for host, groups in ranked
+    ]
+
+
 def commentary(report):
     completed = any(row["run"] and row["run"].get("status") == "complete" for row in report["cases"])
     attempted = any(row["run"] for row in report["cases"])
-    lines = []
+    lines = [
+        "Network segmentation controls are intended to restrict communication between networks "
+        "according to business and security requirements. Connectivity testing samples the "
+        "paths available from the assessment host; it does not review firewall configurations "
+        "or independently establish the intended policy.",
+        "",
+    ]
     if completed:
         lines.append(
             "Network segregation was assessed through sampled connectivity testing from the "
@@ -137,35 +178,100 @@ def commentary(report):
         lines.extend(["", "Plan notes provided by the tester, not verified by the tool:", ""])
         for case_id, note in notes:
             lines.append(f"- {case_id}: {' '.join(note.splitlines())}")
-    lines.extend([
-        "",
-        "The observations are limited to the selected targets, protocols, ports, source hosts "
-        "and testing times. A lack of response does not prove isolation, as target availability "
-        "and host firewalls may affect results. Closed-port responses may originate from an "
-        "intermediate device. UDP open|filtered results are inconclusive. The tool does not "
-        "review firewall configurations or automatically confirm findings.",
-        "",
-        "Test details, where available:",
-        "",
-    ])
     for row in report["cases"]:
         case, run = row["case"], row["run"]
-        if not run:
-            continue
+        lines.extend(["", f"#### {_markdown_cell(case['id'])}", ""])
+        expected = {
+            "isolated": "restricted",
+            "allowed": "allowed",
+            "unknown": "not specified",
+        }[case["expected"]]
         lines.append(
-            f"- {case['id']}: {row['outcome']}. "
-            f"Source IP: {run['source_ip']}; started: {run['started_at']}; "
-            f"ICMP: {'selected' if case['icmp'] else 'not selected'}; "
-            f"TCP ports: {', '.join(map(str, case['tcp_ports'])) or 'none'}; "
-            f"UDP ports: {', '.join(map(str, case.get('udp_ports', []))) or 'none'}; "
-            f"exclusions: {', '.join(case['exclude']) or 'none'}."
+            f"The assessment plan recorded access from {case['source']} "
+            f"({case['source_network']}) to {case['destination']} ({case['targets']}) "
+            f"as {expected}. This expectation should be confirmed against the agreed policy "
+            "and any authorised exceptions."
         )
-        for observation in row["observations"]:
-            lines.append(f"  - {_observation_text(observation)}")
+        if not run:
+            lines.extend([
+                "",
+                "This path was not tested. Its segmentation controls cannot be assessed "
+                "from the available evidence.",
+            ])
+            continue
+        protocols = []
+        if case["icmp"]:
+            protocols.append("Internet Control Message Protocol (ICMP)")
+        if case["tcp_ports"]:
+            protocols.append("Transmission Control Protocol (TCP)")
+        if case.get("udp_ports"):
+            protocols.append("User Datagram Protocol (UDP)")
+        lines.extend([
+            "",
+            f"Testing was attempted from {run['source_ip']} within the planned source network "
+            f"towards {case['destination']} ({case['targets']}). The selected checks included "
+            f"{', '.join(protocols)} against the planned targets and ports. "
+            f"Destination exclusions: {', '.join(case['exclude']) or 'none'}.",
+            "",
+        ])
+        responses = _response_summary(row["observations"])
+        if run.get("status") != "complete":
+            lines.append(
+                "The run was incomplete, so the selected checks cannot be treated as fully "
+                "performed. Any responses below reflect only the available partial evidence."
+            )
+        elif row["outcome"] == "Connectivity observed":
+            lines.append(
+                "Testing identified echo replies or open ports, indicating that traffic from "
+                "the assessment host reached selected destinations or services. These responses "
+                "should be reviewed against the intended access and any authorised exceptions."
+            )
+        elif row["outcome"] in {"TCP response observed", "UDP response observed"}:
+            lines.append(
+                "Testing received closed-port responses. These indicate that responses reached "
+                "the assessment host, but do not establish that a service was accessible or "
+                "identify the responding device."
+            )
+        elif row["outcome"] == "Inconclusive":
+            lines.append(
+                "The available results were inconclusive and did not establish whether the "
+                "selected services were accessible or the path was isolated."
+            )
+        else:
+            lines.append(
+                "No connectivity was observed during the selected checks. This is consistent "
+                "with restricted access but does not confirm that segmentation controls blocked "
+                "the traffic, as destination availability and host firewalls can also affect results."
+            )
+        if responses:
+            lines.extend([
+                "",
+                "The following responses were recorded:",
+                "",
+                "| Destination | Observed connectivity |",
+                "| --- | --- |",
+            ])
+            for host, summary in responses[:10]:
+                lines.append(f"| {_markdown_cell(host)} | {_markdown_cell(summary)} |")
+            if len(responses) > 10:
+                lines.extend([
+                    "",
+                    "Additional responding destinations are listed in the full evidence.",
+                ])
         if run.get("error"):
-            lines.append(f"  Error: {run['error']}")
-    if not attempted:
-        lines.append("No test evidence is available.")
+            lines.extend(["", f"Run error: {' '.join(run['error'].splitlines())}"])
+    lines.extend([
+        "",
+        "The assessment is limited to the recorded source hosts, selected targets, protocols, "
+        "ports and testing times. Uncompleted and untested paths remain outstanding. "
+        "Closed-port responses may originate from an intermediate device, and a lack of "
+        "response does not prove isolation. UDP open|filtered results are inconclusive and "
+        "are not evidence of accessible services.",
+        "",
+        "Overall, the observations should be considered alongside the agreed segmentation "
+        "requirements, approved exceptions and any corroborating evidence. The tool does not "
+        "review firewall configurations or automatically confirm findings.",
+    ])
     return "\n".join(lines)
 
 

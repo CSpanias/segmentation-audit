@@ -217,9 +217,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(findings[0].findtext("information"), draft)
         self.assertIn("| Data (192.0.2.0/24) | POS (198.51.100.0/30) | Isolated | "
                       "Connectivity observed |", draft)
-        self.assertIn("443/tcp open", draft)
-        self.assertIn("Source IP: 192.0.2.8", draft)
-        self.assertIn("exclusions: 198.51.100.3", draft)
+        self.assertIn("TCP open: 443", draft)
+        self.assertIn("Testing was attempted from 192.0.2.8", draft)
+        self.assertIn("Destination exclusions: 198.51.100.3", draft)
         self.assertIn("### Remediation", draft)
         self.assertIn("### References", draft)
         changed = copy.deepcopy(self.plan)
@@ -272,6 +272,113 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("[Nmap Port Scanning Basics]", draft)
         self.assertNotIn("was assessed through sampled connectivity testing", draft)
         self.assertIn("SC-1874 - Network Segregation Review", render_html(report))
+
+    def test_commentary_summarises_responses_and_omits_bulk_inconclusive_results(self):
+        case = {
+            **self.case, "targets": "198.51.100.0/24", "exclude": [],
+            "udp_ports": [53, 123, 161], "notes": "A temporary exception was reported.",
+        }
+        observations = [
+            {"host": "198.51.100.1", "protocol": "icmp", "state": "echo-reply"},
+            {"host": "198.51.100.1", "protocol": "tcp", "state": "open", "port": "22", "reason": "syn-ack"},
+            {"host": "198.51.100.1", "protocol": "tcp", "state": "open", "port": "80", "reason": "syn-ack"},
+            {"host": "198.51.100.1", "protocol": "udp", "state": "open", "port": "161", "reason": "udp-response"},
+            {"host": "198.51.100.2", "protocol": "tcp", "state": "closed", "count": "8", "reason": "aggregated"},
+        ]
+        observations.extend(
+            {"host": f"198.51.100.{host}", "protocol": "udp", "state": "open|filtered",
+             "port": str(port), "reason": "no-response"}
+            for host in range(256) for port in (53, 123, 161)
+        )
+        run_dir = self.root / "runs" / "sample"
+        run_dir.mkdir(parents=True)
+        run = {
+            "engagement": self.plan["engagement"], "case_id": case["id"],
+            "case_fingerprint": fingerprint(case), "started_at": "2026-01-01",
+            "source_ip": "192.0.2.8", "interface": "eth0", "status": "complete",
+            "checks": [{"kind": "udp", "command": "nmap", "status": "complete",
+                        "observations": observations}],
+        }
+        (run_dir / "run.json").write_text(json.dumps(run), encoding="utf-8")
+        report = write_report({"engagement": self.plan["engagement"], "cases": [case]},
+                              self.root, "test.example")
+        text = commentary(report)
+        self.assertIn("| 198.51.100.1 | ICMP echo reply; TCP open: 22, 80; UDP open: 161 |", text)
+        self.assertIn("| 198.51.100.2 | TCP closed: 8 ports (aggregated) |", text)
+        self.assertIn("Plan notes provided by the tester, not verified by the tool:", text)
+        self.assertIn("A temporary exception was reported.", text)
+        self.assertIn("UDP open|filtered results are inconclusive", text)
+        self.assertNotIn("198.51.100.255", text)
+        self.assertLess(len(text), 4000)
+        self.assertEqual(len(report["cases"][0]["observations"]), len(observations))
+        self.assertIn(text, ET.parse(self.root / "report.xml").findtext(".//information"))
+
+    def test_commentary_adapts_to_restricted_inconclusive_and_untested_cases(self):
+        cases = [
+            {**self.case, "id": "restricted"},
+            {**self.case, "id": "inconclusive", "expected": "unknown", "udp_ports": [53]},
+            {**self.case, "id": "allowed", "expected": "allowed"},
+            {**self.case, "id": "incomplete"},
+            {**self.case, "id": "untested"},
+        ]
+        echo = {"host": "198.51.100.1", "protocol": "icmp", "state": "echo-reply"}
+        for case, status, observations in (
+            (cases[0], "complete", []),
+            (cases[1], "complete", [{"host": "198.51.100.1", "protocol": "udp",
+                                     "state": "open|filtered", "port": "53", "reason": "no-response"}]),
+            (cases[2], "complete", [echo]),
+            (cases[3], "incomplete", [echo]),
+        ):
+            run_dir = self.root / "runs" / case["id"]
+            run_dir.mkdir(parents=True)
+            run = {
+                "engagement": self.plan["engagement"], "case_id": case["id"],
+                "case_fingerprint": fingerprint(case), "started_at": "2026-01-01",
+                "source_ip": "192.0.2.8", "status": status,
+                "checks": [{"observations": observations}],
+            }
+            (run_dir / "run.json").write_text(json.dumps(run), encoding="utf-8")
+        text = commentary(collect({"engagement": self.plan["engagement"], "cases": cases}, self.root))
+        restricted, remaining = text.split("#### inconclusive")
+        inconclusive, remaining = remaining.split("#### allowed")
+        allowed, remaining = remaining.split("#### incomplete")
+        incomplete, untested = remaining.split("#### untested")
+        self.assertIn("No connectivity was observed", restricted)
+        self.assertIn("does not confirm that segmentation controls blocked", restricted)
+        self.assertIn("available results were inconclusive", inconclusive)
+        self.assertNotIn("No connectivity was observed", inconclusive)
+        self.assertIn("as allowed", allowed)
+        self.assertIn("indicating that traffic", allowed)
+        self.assertIn("The run was incomplete", incomplete)
+        self.assertIn("ICMP echo reply", incomplete)
+        self.assertNotIn("selected checks cannot be treated as fully performed", untested)
+        self.assertIn("This path was not tested", untested)
+
+    def test_commentary_limits_response_table_and_prioritises_positive_results(self):
+        observations = [
+            {"host": f"198.51.100.{host}", "protocol": "tcp", "state": "closed", "port": "80"}
+            for host in range(1, 13)
+        ]
+        observations.append({"host": "198.51.100.13", "protocol": "tcp", "state": "open", "port": "443"})
+        report = {
+            "cases": [{
+                "case": self.case, "outcome": "Connectivity observed",
+                "run": {"status": "complete", "source_ip": "192.0.2.8"},
+                "observations": observations,
+            }],
+        }
+        text = commentary(report)
+        self.assertIn("| 198.51.100.13 | TCP open: 443 |", text)
+        self.assertEqual(text.count("| 198.51.100."), 10)
+        self.assertIn("Additional responding destinations", text)
+
+        report["cases"][0]["observations"] = [
+            {"host": "198.51.100.1", "protocol": "tcp", "state": "open", "port": str(port)}
+            for port in range(1, 13)
+        ]
+        text = commentary(report)
+        self.assertIn("TCP open: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and others (see evidence)", text)
+        self.assertNotIn(", 11", text)
 
     def test_commentary_table_escapes_network_labels(self):
         plan = copy.deepcopy(self.plan)

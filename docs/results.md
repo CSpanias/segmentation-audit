@@ -34,6 +34,13 @@ evidence, general remediation guidance and references. Expected access comes
 from the plan, not a firewall configuration review. Review and tailor the
 draft to the engagement before using it in a report.
 
+The commentary describes each case, including incomplete and untested paths.
+It groups meaningful responses by destination, limits long response lists and
+summarises inconclusive UDP results instead of listing each one. The complete
+observations and raw scan files remain in the evidence section and run
+directory. Add client-provided exceptions or testing constraints to the case
+notes; these are included as unverified context, not assumed facts.
+
 The HTML report displays commentary and remediation separately. Copy either
 section or both as Markdown. Expand the editing section to adjust the copied
 text; edits do not change the displayed preview or the saved report files.
